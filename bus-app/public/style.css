@@ -57,6 +57,7 @@ h2 { font-size: 15px; margin: 18px 0 8px; color: var(--muted); font-weight: 600;
 .eta { flex: 1; text-align: right; }
 .eta-main { font-size: 18px; font-weight: 700; }
 .eta-main.soon { color: var(--soon); }
+.eta-main.muted { color: var(--muted); font-size: 15px; font-weight: 600; }
 .eta-sub { font-size: 12px; color: var(--muted); }
 .empty { padding: 14px; color: var(--muted); font-size: 14px; }
 .footer { text-align: center; font-size: 12px; color: var(--muted); margin: 0 0 24px; }

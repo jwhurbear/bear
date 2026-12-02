@@ -114,3 +114,85 @@ test('HTTP API: nearby stops, arrivals, validation, static files', async () => {
     assert.equal((await fetch(`${base}/%2e%2e/package.json`)).status, 404);
   });
 });
+
+const seoulOk = (itemList) => ({ msgHeader: { headerCd: '0', headerMsg: '정상적으로 처리되었습니다.' }, msgBody: { itemList } });
+
+test('seoul: isInSeoul covers Gireum-dong but not Busan', async () => {
+  const { isInSeoul } = await import('../lib/seoul.js');
+  assert.equal(isInSeoul(37.6032, 127.0254), true);
+  assert.equal(isInSeoul(35.1796, 129.0756), false);
+});
+
+test('seoul: stops are normalized, ars-less stops dropped, sorted by distance', async () => {
+  const { normalizeSeoulStops } = await import('../lib/seoul.js');
+  const stops = normalizeSeoulStops(
+    [
+      { arsId: '06119', stationNm: '길음역', gpsX: '127.0254', gpsY: '37.6032', dist: '250' },
+      { arsId: '06120', stationNm: '길음뉴타운', posX: '127.0260', posY: '37.6040', dist: '90' },
+      { arsId: '0', stationNm: '번호없음', gpsX: '127.0', gpsY: '37.6', dist: '10' },
+    ],
+    37.6035,
+    127.0255,
+  );
+  assert.deepEqual(stops.map((s) => s.name), ['길음뉴타운', '길음역']);
+  assert.equal(stops[0].id, 'seoul:06120');
+  assert.equal(stops[1].distance, 250);
+});
+
+test('seoul: arrivals parse seconds, stops away, next bus and non-running messages', async () => {
+  const { normalizeSeoulArrivals } = await import('../lib/seoul.js');
+  const list = normalizeSeoulArrivals([
+    { rtNm: '1111', busRouteId: '1', routeType: '4', arrmsg1: '운행종료', arrmsg2: '운행종료', traTime1: '0', traTime2: '0' },
+    { rtNm: '성북02', busRouteId: '2', routeType: '2', arrmsg1: '5분10초후[3번째 전]', arrmsg2: '12분5초후[7번째 전]', traTime1: '310', traTime2: '725' },
+    { rtNm: '143', busRouteId: '3', routeType: '3', arrmsg1: '곧 도착', arrmsg2: '8분후[4번째 전]', traTime1: '30', traTime2: '480' },
+  ]);
+  assert.deepEqual(list.map((a) => a.route), ['143', '성북02', '1111']);
+  assert.equal(list[0].stopsAway, 0);
+  assert.equal(list[0].type, '간선버스');
+  assert.equal(list[1].seconds, 310);
+  assert.equal(list[1].stopsAway, 3);
+  assert.equal(list[1].nextSeconds, 725);
+  assert.equal(list[2].seconds, null);
+  assert.equal(list[2].message, '운행종료');
+});
+
+test('seoul provider hits ws.bus.go.kr with the key, handles empty result and API errors', async () => {
+  const { createSeoulProvider } = await import('../lib/seoul.js');
+  const calls = [];
+  const responses = [
+    seoulOk({ arsId: '06119', stationNm: '길음역', gpsX: '127.0254', gpsY: '37.6032', dist: '10' }),
+    { msgHeader: { headerCd: '4', headerMsg: '결과가 없습니다.' } },
+    { msgHeader: { headerCd: '30', headerMsg: 'SERVICE KEY IS NOT REGISTERED ERROR.' } },
+  ];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    return { ok: true, json: async () => responses.shift() };
+  };
+  const p = createSeoulProvider({ serviceKey: 'a+b/c==', fetchImpl });
+  const stops = await p.nearbyStops(37.6035, 127.0255);
+  assert.equal(stops.length, 1);
+  assert.deepEqual(await p.arrivals('seoul:06119'), []);
+  await assert.rejects(() => p.arrivals('seoul:06119'), /SERVICE KEY IS NOT REGISTERED/);
+  assert.match(calls[0], /^http:\/\/ws\.bus\.go\.kr\/api\/rest\/stationinfo\/getStationByPos\?serviceKey=a%2Bb%2Fc%3D%3D&/);
+  assert.match(calls[0], /tmX=127\.0255/);
+  assert.match(calls[0], /tmY=37\.6035/);
+  assert.match(calls[1], /getStationByUid\?.*arsId=06119/);
+});
+
+test('regional provider routes Seoul coordinates and seoul: ids to the Seoul API', async () => {
+  const { createRegionalProvider } = await import('../server.js');
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(String(url));
+    return { ok: true, json: async () => ({ msgHeader: { headerCd: '4' }, response: { header: { resultCode: '00' }, body: { items: '' } } }) };
+  };
+  const p = createRegionalProvider({ serviceKey: 'K', fetchImpl });
+  await p.nearbyStops(37.6032, 127.0254);
+  await p.nearbyStops(35.1796, 129.0756);
+  await p.arrivals('seoul:06119');
+  await p.arrivals('21:BSB1');
+  assert.match(urls[0], /ws\.bus\.go\.kr/);
+  assert.match(urls[1], /apis\.data\.go\.kr\/1613000\/BusSttnInfoInqireService/);
+  assert.match(urls[2], /ws\.bus\.go\.kr/);
+  assert.match(urls[3], /apis\.data\.go\.kr\/1613000\/ArvlInfoInqireService/);
+});

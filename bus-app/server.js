@@ -4,6 +4,7 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTagoProvider } from './lib/tago.js';
 import { createMockProvider } from './lib/mock.js';
+import { createSeoulProvider, isInSeoul } from './lib/seoul.js';
 
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public', import.meta.url)));
 
@@ -16,9 +17,19 @@ const MIME = {
   '.svg': 'image/svg+xml',
 };
 
+export function createRegionalProvider({ serviceKey, fetchImpl }) {
+  const seoul = createSeoulProvider({ serviceKey, fetchImpl });
+  const tago = createTagoProvider({ serviceKey, fetchImpl });
+  return {
+    name: 'live',
+    nearbyStops: (lat, lng) => (isInSeoul(lat, lng) ? seoul : tago).nearbyStops(lat, lng),
+    arrivals: (stopId) => (stopId.startsWith('seoul:') ? seoul : tago).arrivals(stopId),
+  };
+}
+
 export function pickProvider(env = process.env) {
   const key = env.DATA_GO_KR_KEY;
-  if (key && env.BUS_MOCK !== '1') return createTagoProvider({ serviceKey: key });
+  if (key && env.BUS_MOCK !== '1') return createRegionalProvider({ serviceKey: key });
   return createMockProvider();
 }
 

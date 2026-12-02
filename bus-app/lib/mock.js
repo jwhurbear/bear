@@ -1,6 +1,6 @@
 import { distanceMeters } from './tago.js';
 
-const STOP_NAMES = ['동네 정류장', '우리집 앞', '시장입구', '초등학교앞', '주민센터', '공원앞'];
+const STOP_NAMES = ['길음역', '길음뉴타운', '길음시장', '길음초등학교', '길음1동주민센터', '정릉천공원'];
 const ROUTES = [
   { route: '3412', type: '일반버스', period: 540, stopsPerMin: 0.6 },
   { route: '7016', type: '간선버스', period: 420, stopsPerMin: 0.5 },
@@ -46,6 +46,7 @@ export function createMockProvider({ now = () => Date.now() } = {}) {
             type: r.type,
             seconds,
             stopsAway: Math.max(0, Math.round((seconds / 60) * r.stopsPerMin)),
+            nextSeconds: seconds + r.period,
           };
         })
         .sort((a, b) => a.seconds - b.seconds);

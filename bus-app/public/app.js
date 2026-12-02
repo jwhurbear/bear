@@ -1,5 +1,5 @@
 const REFRESH_MS = 15000;
-const FALLBACK_LOCATION = { lat: 37.5665, lng: 126.978, label: '서울시청' };
+const FALLBACK_LOCATION = { lat: 37.6032, lng: 127.0254, label: '길음동(길음역)' };
 const FAV_KEY = 'bus-app:favorites';
 
 const els = {
@@ -93,8 +93,17 @@ function renderArrivals(container, stopId) {
     const main = div('eta-main');
     main.dataset.seconds = a.seconds;
     main.dataset.fetchedAt = data.fetchedAt;
-    const sub = div('eta-sub', `${a.stopsAway}정거장 전`);
+    const sub = div('eta-sub');
+    sub.dataset.stopsAway = a.stopsAway ?? '';
+    sub.dataset.next = a.nextSeconds ?? '';
+    sub.dataset.fetchedAt = data.fetchedAt;
     eta.append(main, sub);
+    if (a.seconds === null) {
+      main.textContent = a.message || '정보 없음';
+      main.classList.add('muted');
+      delete main.dataset.seconds;
+      sub.remove();
+    }
     row.append(route, eta);
     container.append(row);
   }
@@ -171,7 +180,7 @@ function renderAll() {
   els.favorites.replaceChildren(
     ...state.favorites.map((f) => {
       const near = state.nearbyStops.find((s) => s.id === f.id);
-      return renderStop({ ...f, distance: near?.distance }, { forceOpen: true });
+      return renderStop({ ...f, ...(near ?? {}) }, { forceOpen: true });
     }),
   );
   els.nearby.replaceChildren(
@@ -236,6 +245,15 @@ function tick() {
     const { text, soon } = formatEta(left);
     el.textContent = text;
     el.classList.toggle('soon', soon);
+  });
+  document.querySelectorAll('.eta-sub[data-fetched-at]').forEach((el) => {
+    const parts = [];
+    if (el.dataset.stopsAway !== '') parts.push(`${el.dataset.stopsAway}정거장 전`);
+    if (el.dataset.next !== '') {
+      const left = remaining({ seconds: Number(el.dataset.next) }, Number(el.dataset.fetchedAt));
+      parts.push(`다음 ${formatEta(left).text}`);
+    }
+    el.textContent = parts.join(' · ');
   });
 }
 
