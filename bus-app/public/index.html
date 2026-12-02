@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a73e8">
+  <title>동네버스</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>동네버스</h1>
+    <span id="mode-badge" class="badge" hidden></span>
+    <button id="refresh" class="icon-btn" aria-label="새로고침">&#x21bb;</button>
+  </header>
+
+  <main>
+    <p id="status" class="status" role="status"></p>
+
+    <section id="fav-section" hidden>
+      <h2>즐겨찾기</h2>
+      <div id="favorites"></div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>내 주변 정류장</h2>
+        <button id="locate" class="link-btn">위치 다시 찾기</button>
+      </div>
+      <div id="nearby"></div>
+    </section>
+  </main>
+
+  <p class="footer">자동 갱신 15초 · <span id="updated">-</span></p>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "동네버스",
+  "short_name": "동네버스",
+  "description": "집 주변 버스정류장의 실시간 도착정보",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f3f5f9",
+  "theme_color": "#1a73e8",
+  "lang": "ko",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
