@@ -1,0 +1,15 @@
+{
+  "name": "bus-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "동네 버스 도착시간 실시간 확인 앱",
+  "scripts": {
+    "start": "node server.js",
+    "mock": "BUS_MOCK=1 node server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
