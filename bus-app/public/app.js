@@ -261,6 +261,22 @@ function tick() {
 els.refresh.addEventListener('click', () => loadNearby());
 els.locate.addEventListener('click', () => loadNearby());
 
+function showIosInstall() {
+  const el = document.getElementById('ios-install');
+  if (!el) return;
+  const key = 'bus-app:ios-install-dismissed';
+  const ua = navigator.userAgent || '';
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  el.hidden = !(ios && !standalone && localStorage.getItem(key) !== '1');
+  document.getElementById('ios-install-dismiss')?.addEventListener('click', () => {
+    localStorage.setItem(key, '1');
+    el.hidden = true;
+  });
+}
+
+showIosInstall();
+
 api('/api/info')
   .then(({ provider }) => {
     if (provider === 'mock') {

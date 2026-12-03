@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { createApp } from '../server.js';
 import { createTagoProvider, normalizeArrivals, normalizeStops, toArray } from '../lib/tago.js';
 import { createMockProvider } from '../lib/mock.js';
@@ -82,6 +83,16 @@ test('mock arrivals count down as time passes', async () => {
   assert.equal(b.seconds, a.seconds - 30);
 });
 
+function rawHttp(port, payload) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(Number(port), '127.0.0.1', () => socket.end(payload));
+    const chunks = [];
+    socket.on('data', (chunk) => chunks.push(chunk));
+    socket.on('error', reject);
+    socket.on('end', () => resolve(Buffer.concat(chunks).toString()));
+  });
+}
+
 async function withServer(fn) {
   const server = createApp(createMockProvider());
   await new Promise((r) => server.listen(0, r));
@@ -115,9 +126,31 @@ test('HTTP API: nearby stops, arrivals, validation, static files', async () => {
     assert.equal((await fetch(`${base}/api/arrivals?stop=${encodeURIComponent('a b;c')}`)).status, 400);
     assert.equal((await fetch(`${base}/api/arrivals`)).status, 400);
     assert.equal((await fetch(`${base}/icon-192.png`)).headers.get('content-type'), 'image/png');
+    const profile = await fetch(`${base}/api/dongnebus.mobileconfig`);
+    assert.equal(profile.status, 200);
+    assert.match(profile.headers.get('content-type'), /application\/x-apple-aspen-config/);
+    assert.match(profile.headers.get('content-disposition'), /filename\*=UTF-8''%EB%8F%99%EB%84%A4%EB%B2%84%EC%8A%A4\.mobileconfig/);
+    const profileXml = await profile.text();
+    assert.match(profileXml, /com\.apple\.webClip\.managed/);
+    assert.match(profileXml, new RegExp(`<string>${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/</string>`));
+    assert.match(await (await fetch(`${base}/`)).text(), /아이폰 설치 파일/);
+    const port = new URL(base).port;
+    const injected = await rawHttp(port, `GET //evil.example/api/dongnebus.mobileconfig HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+    assert.match(injected, /^HTTP\/1\.1 400/);
+    assert.doesNotMatch(injected, /evil\.example/);
     assert.equal((await fetch(`${base}/nope.txt`)).status, 404);
     assert.equal((await fetch(`${base}/%2e%2e/package.json`)).status, 404);
   });
+});
+
+test('ios profile keeps only the site origin and rejects other urls', async () => {
+  const { iosWebClipProfile } = await import('../lib/ios-profile.js');
+  const xml = iosWebClipProfile({ url: 'https://bus.example/path?lat=1', icon: Buffer.from('png') });
+  assert.match(xml, /<string>https:\/\/bus\.example\/<\/string>/);
+  assert.doesNotMatch(xml, /lat=1/);
+  assert.match(xml, /<key>FullScreen<\/key>\s*<true\/>/);
+  assert.throws(() => iosWebClipProfile({ url: 'javascript:alert(1)', icon: Buffer.from('x') }));
+  assert.throws(() => iosWebClipProfile({ url: 'not a url', icon: Buffer.from('x') }));
 });
 
 const seoulOk = (itemList) => ({ msgHeader: { headerCd: '0', headerMsg: '정상적으로 처리되었습니다.' }, msgBody: { itemList } });

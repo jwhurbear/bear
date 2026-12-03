@@ -1,4 +1,4 @@
-const CACHE = 'bus-app-shell-v2';
+const CACHE = 'bus-app-shell-v3';
 const SHELL = ['./', 'style.css', 'app.js', 'icon.svg', 'icon-192.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

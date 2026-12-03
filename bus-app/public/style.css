@@ -60,4 +60,25 @@ h2 { font-size: 15px; margin: 18px 0 8px; color: var(--muted); font-weight: 600;
 .eta-main.muted { color: var(--muted); font-size: 15px; font-weight: 600; }
 .eta-sub { font-size: 12px; color: var(--muted); }
 .empty { padding: 14px; color: var(--muted); font-size: 14px; }
+.ios-install {
+  background: var(--card);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 12px 0;
+  box-shadow: 0 1px 3px rgba(20,30,50,.08);
+}
+.ios-install p { margin: 0 0 8px; font-size: 14px; }
+.ios-install ol { margin: 0 0 12px; padding-left: 1.2em; font-size: 13px; color: var(--muted); }
+.ios-install li + li { margin-top: 4px; }
+.install-btn {
+  display: inline-block;
+  background: var(--blue);
+  color: #fff;
+  text-decoration: none;
+  font-weight: 700;
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+#ios-install-dismiss { margin-left: 8px; }
 .footer { text-align: center; font-size: 12px; color: var(--muted); margin: 0 0 24px; }
+.footer a { color: var(--muted); }

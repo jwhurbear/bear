@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { arrivals, info, nearby } from './lib/api.js';
+import { GET as iosProfile } from './api/dongnebus.mobileconfig.js';
 import { getProvider } from './lib/provider.js';
 
 export { createRegionalProvider, pickProvider } from './lib/provider.js';
@@ -23,7 +24,25 @@ const API = {
   '/api/info': (_request, provider) => info(provider),
   '/api/nearby': nearby,
   '/api/arrivals': arrivals,
+  '/api/dongnebus.mobileconfig': (request) => iosProfile(request),
 };
+
+const HOST = /^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/;
+
+function requestUrl(req) {
+  const target = req.url ?? '';
+  const host = req.headers.host ?? '';
+  if (!target.startsWith('/') || target.startsWith('//') || !HOST.test(host)) return null;
+  const forwarded = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim();
+  const proto = forwarded === 'https' ? 'https' : 'http';
+  try {
+    const url = new URL(target, `${proto}://${host}`);
+    if (url.host !== host) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
 
 async function sendResponse(res, response) {
   res.writeHead(response.status, Object.fromEntries(response.headers));
@@ -32,7 +51,11 @@ async function sendResponse(res, response) {
 
 export function createApp(provider = getProvider()) {
   return http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
+    const url = requestUrl(req);
+    if (!url) {
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('Bad request');
+      return;
+    }
     try {
       if (url.pathname.startsWith('/api/')) {
         const handler = API[url.pathname];
