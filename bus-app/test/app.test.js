@@ -222,8 +222,8 @@ test('seoul provider hits ws.bus.go.kr with the key, handles empty result and AP
     { msgHeader: { headerCd: '4', headerMsg: '결과가 없습니다.' } },
     { msgHeader: { headerCd: '30', headerMsg: 'SERVICE KEY IS NOT REGISTERED ERROR.' } },
   ];
-  const fetchImpl = async (url) => {
-    calls.push(String(url));
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), redirect: init?.redirect });
     return { ok: true, json: async () => responses.shift() };
   };
   const p = createSeoulProvider({ serviceKey: 'a+b/c==', fetchImpl });
@@ -231,10 +231,22 @@ test('seoul provider hits ws.bus.go.kr with the key, handles empty result and AP
   assert.equal(stops.length, 1);
   assert.deepEqual(await p.arrivals('seoul:06119'), []);
   await assert.rejects(() => p.arrivals('seoul:06119'), /SERVICE KEY IS NOT REGISTERED/);
-  assert.match(calls[0], /^http:\/\/ws\.bus\.go\.kr\/api\/rest\/stationinfo\/getStationByPos\?serviceKey=a%2Bb%2Fc%3D%3D&/);
-  assert.match(calls[0], /tmX=127\.0255/);
-  assert.match(calls[0], /tmY=37\.6035/);
-  assert.match(calls[1], /getStationByUid\?.*arsId=06119/);
+  assert.equal(calls[0].redirect, 'manual');
+  assert.match(calls[0].url, /^http:\/\/ws\.bus\.go\.kr\/api\/rest\/stationinfo\/getStationByPos\?serviceKey=a%2Bb%2Fc%3D%3D&/);
+  assert.match(calls[0].url, /tmX=127\.0255/);
+  assert.match(calls[0].url, /tmY=37\.6035/);
+  assert.match(calls[1].url, /getStationByUid\?.*arsId=06119/);
+  const leaking = createSeoulProvider({
+    serviceKey: 'a+b/c==',
+    fetchImpl: async (url) => {
+      throw new Error(`network ${url}`);
+    },
+  });
+  await assert.rejects(() => leaking.nearbyStops(37.6, 127.0), (err) => {
+    assert.equal(err.message, 'Seoul bus API request failed');
+    assert.doesNotMatch(err.message, /serviceKey|a%2B/);
+    return true;
+  });
 });
 
 test('regional provider routes Seoul coordinates and seoul: ids to the Seoul API', async () => {
@@ -276,6 +288,27 @@ test('serverless handlers (web Request/Response signature) work with the mock pr
     if (prev.key !== undefined) process.env.DATA_GO_KR_KEY = prev.key;
     if (prev.mock !== undefined) process.env.BUS_MOCK = prev.mock;
   }
+});
+
+test('upstream calls stop after the per-client limit', async () => {
+  const { nearby } = await import('../lib/api.js');
+  const { createLimiter } = await import('../lib/limit.js');
+  let calls = 0;
+  const provider = {
+    name: 'x',
+    nearbyStops: async () => {
+      calls += 1;
+      return [];
+    },
+  };
+  const limit = createLimiter({ nearbyMax: 2, globalMax: 10 });
+  const req = () => new Request('https://x.test/api/nearby?lat=37.6032&lng=127.0254');
+  assert.equal((await nearby(req(), provider, limit)).status, 200);
+  assert.equal((await nearby(req(), provider, limit)).status, 200);
+  const blocked = await nearby(req(), provider, limit);
+  assert.equal(blocked.status, 429);
+  assert.equal(calls, 2);
+  assert.doesNotMatch(JSON.stringify(await blocked.json()), /key/i);
 });
 
 test('api failures return a generic 502 without leaking details', async () => {

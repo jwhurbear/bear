@@ -106,7 +106,14 @@ export function createSeoulProvider({ serviceKey, fetchImpl = fetch }) {
     const query = new URLSearchParams({ resultType: 'json', ...params });
     // 공공데이터포털 인증키는 이미 인코딩된 형태일 수 있어 직접 이어 붙인다.
     const key = /%[0-9A-Fa-f]{2}/.test(serviceKey) ? serviceKey : encodeURIComponent(serviceKey);
-    const res = await fetchImpl(`${BASE}/${path}?serviceKey=${key}&${query}`);
+    let res;
+    try {
+      // 이 API는 serviceKey 쿼리와 HTTP만 받는다. 리다이렉트를 따라가면 키가 다른 주소로 넘어간다.
+      res = await fetchImpl(`${BASE}/${path}?serviceKey=${key}&${query}`, { redirect: 'manual' });
+    } catch {
+      throw new Error('Seoul bus API request failed');
+    }
+    if (res.status >= 300 && res.status < 400) throw new Error('Seoul bus API redirect refused');
     if (!res.ok) throw new Error(`Seoul bus API HTTP ${res.status}`);
     return res.json();
   }
