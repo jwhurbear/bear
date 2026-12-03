@@ -6,8 +6,8 @@
   "description": "동네 버스 도착시간 실시간 확인 앱",
   "scripts": {
     "build": "echo static site in public/, functions in api/",
-    "start": "node server.js",
-    "mock": "BUS_MOCK=1 node server.js",
+    "start": "node dev-server.js",
+    "mock": "BUS_MOCK=1 node dev-server.js",
     "test": "node --test \"test/*.test.js\""
   },
   "engines": {

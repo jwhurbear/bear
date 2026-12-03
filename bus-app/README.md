@@ -33,7 +33,7 @@ DATA_GO_KR_KEY=발급받은키 npm start
 ## 배포와 폰 설치
 
 폴더 구조: 화면은 `public/`, 서버 기능은 `api/`(웹 표준 `GET(request)` 함수), 공통 로직은 `lib/`입니다.
-`npm start`로 도는 `server.js`는 같은 로직을 쓰는 로컬/일반 Node 서버용입니다.
+`npm start`로 도는 `dev-server.js`는 같은 로직을 쓰는 로컬/일반 Node 서버용입니다. 배포 호스트는 루트의 `server.js`를 앱 전체로 실행하므로, 로컬 서버 파일은 그 이름을 쓰지 않습니다.
 
 1. 배포: Cursor의 Publish 버튼으로 이 폴더(`bus-app`)를 게시하거나, 일반 Node 호스트(Render, Railway, Fly 등)에서 `npm start`로 실행합니다.
 2. 배포 환경에 `DATA_GO_KR_KEY` 비밀값을 설정합니다. 없으면 샘플 데이터로 동작합니다.

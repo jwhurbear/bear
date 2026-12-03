@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { createApp } from '../server.js';
+import { createApp } from '../dev-server.js';
 import { createTagoProvider, normalizeArrivals, normalizeStops, toArray } from '../lib/tago.js';
 import { createMockProvider } from '../lib/mock.js';
 
@@ -238,7 +238,7 @@ test('seoul provider hits ws.bus.go.kr with the key, handles empty result and AP
 });
 
 test('regional provider routes Seoul coordinates and seoul: ids to the Seoul API', async () => {
-  const { createRegionalProvider } = await import('../server.js');
+  const { createRegionalProvider } = await import('../dev-server.js');
   const urls = [];
   const fetchImpl = async (url) => {
     urls.push(String(url));
