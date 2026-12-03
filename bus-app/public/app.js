@@ -195,7 +195,7 @@ async function loadArrivals(ids) {
   await Promise.all(
     ids.map(async (id) => {
       try {
-        const body = await api(`/api/stops/${encodeURIComponent(id)}/arrivals`);
+        const body = await api(`/api/arrivals?stop=${encodeURIComponent(id)}`);
         state.arrivals.set(id, { arrivals: body.arrivals, fetchedAt: Date.now() });
       } catch (err) {
         state.arrivals.set(id, { error: err.message, arrivals: [], fetchedAt: Date.now() });
@@ -219,7 +219,7 @@ async function loadNearby() {
   els.refresh.classList.add('spin');
   const pos = await getPosition();
   try {
-    const { stops } = await api(`/api/stops/nearby?lat=${pos.lat}&lng=${pos.lng}`);
+    const { stops } = await api(`/api/nearby?lat=${pos.lat}&lng=${pos.lng}`);
     state.nearbyStops = stops;
     if (pos.fallback) {
       setStatus(`위치 권한이 없어 ${pos.label} 주변을 보여줍니다. 위치를 허용하면 내 주변 정류장이 표시됩니다.`);

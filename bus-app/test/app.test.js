@@ -95,21 +95,26 @@ async function withServer(fn) {
 
 test('HTTP API: nearby stops, arrivals, validation, static files', async () => {
   await withServer(async (base) => {
-    const nearby = await (await fetch(`${base}/api/stops/nearby?lat=37.5&lng=127.0`)).json();
+    const nearby = await (await fetch(`${base}/api/nearby?lat=37.5&lng=127.0`)).json();
     assert.ok(nearby.stops.length > 0);
     assert.ok(nearby.stops[0].id.startsWith('mock:'));
 
-    const arr = await (await fetch(`${base}/api/stops/${encodeURIComponent(nearby.stops[0].id)}/arrivals`)).json();
+    const arr = await (await fetch(`${base}/api/arrivals?stop=${encodeURIComponent(nearby.stops[0].id)}`)).json();
     assert.ok(arr.arrivals.length > 0);
     assert.equal(typeof arr.arrivals[0].seconds, 'number');
 
-    const bad = await fetch(`${base}/api/stops/nearby?lat=abc&lng=1`);
+    const bad = await fetch(`${base}/api/nearby?lat=abc&lng=1`);
     assert.equal(bad.status, 400);
 
     const html = await fetch(`${base}/`);
     assert.equal(html.status, 200);
     assert.match(await html.text(), /동네버스/);
 
+    assert.equal((await fetch(`${base}/api/info`)).status, 200);
+    assert.equal((await fetch(`${base}/api/nope`)).status, 404);
+    assert.equal((await fetch(`${base}/api/arrivals?stop=${encodeURIComponent('a b;c')}`)).status, 400);
+    assert.equal((await fetch(`${base}/api/arrivals`)).status, 400);
+    assert.equal((await fetch(`${base}/icon-192.png`)).headers.get('content-type'), 'image/png');
     assert.equal((await fetch(`${base}/nope.txt`)).status, 404);
     assert.equal((await fetch(`${base}/%2e%2e/package.json`)).status, 404);
   });
@@ -195,4 +200,57 @@ test('regional provider routes Seoul coordinates and seoul: ids to the Seoul API
   assert.match(urls[1], /apis\.data\.go\.kr\/1613000\/BusSttnInfoInqireService/);
   assert.match(urls[2], /ws\.bus\.go\.kr/);
   assert.match(urls[3], /apis\.data\.go\.kr\/1613000\/ArvlInfoInqireService/);
+});
+
+test('serverless handlers (web Request/Response signature) work with the mock provider', async () => {
+  const { GET: nearbyGet } = await import('../api/nearby.js');
+  const { GET: arrivalsGet } = await import('../api/arrivals.js');
+  const { GET: infoGet } = await import('../api/info.js');
+  const prev = { key: process.env.DATA_GO_KR_KEY, mock: process.env.BUS_MOCK };
+  delete process.env.DATA_GO_KR_KEY;
+  try {
+    const info = await infoGet(new Request('https://x.test/api/info'));
+    assert.deepEqual(await info.json(), { provider: 'mock' });
+    const near = await nearbyGet(new Request('https://x.test/api/nearby?lat=37.6032&lng=127.0254'));
+    assert.equal(near.status, 200);
+    const { stops } = await near.json();
+    const arr = await arrivalsGet(new Request(`https://x.test/api/arrivals?stop=${encodeURIComponent(stops[0].id)}`));
+    assert.equal(arr.status, 200);
+    assert.ok((await arr.json()).arrivals.length > 0);
+    assert.equal((await nearbyGet(new Request('https://x.test/api/nearby?lat=999&lng=1'))).status, 400);
+    assert.equal((await nearbyGet(new Request('https://x.test/api/nearby'))).status, 400);
+  } finally {
+    if (prev.key !== undefined) process.env.DATA_GO_KR_KEY = prev.key;
+    if (prev.mock !== undefined) process.env.BUS_MOCK = prev.mock;
+  }
+});
+
+test('api failures return a generic 502 without leaking details', async () => {
+  const { arrivals } = await import('../lib/api.js');
+  const broken = { name: 'x', arrivals: async () => { throw new Error('boom serviceKey=SECRET'); } };
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    const res = await arrivals(new Request('https://x.test/api/arrivals?stop=seoul:06119'), broken);
+    assert.equal(res.status, 502);
+    assert.doesNotMatch(JSON.stringify(await res.json()), /SECRET|boom/);
+  } finally {
+    console.error = origError;
+  }
+});
+
+test('withCache reuses results within the TTL and refreshes after', async () => {
+  const { withCache } = await import('../lib/provider.js');
+  let calls = 0;
+  let t = 0;
+  const base = { name: 'x', nearbyStops: async () => [], arrivals: async () => [{ n: ++calls }] };
+  const p = withCache(base, { arrivalsTtl: 10_000, now: () => t });
+  await p.arrivals('seoul:1');
+  await p.arrivals('seoul:1');
+  assert.equal(calls, 1);
+  t = 10_001;
+  await p.arrivals('seoul:1');
+  assert.equal(calls, 2);
+  await p.arrivals('seoul:2');
+  assert.equal(calls, 3);
 });

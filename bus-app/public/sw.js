@@ -1,5 +1,5 @@
-const CACHE = 'bus-app-shell-v1';
-const SHELL = ['./', 'style.css', 'app.js', 'icon.svg', 'manifest.webmanifest'];
+const CACHE = 'bus-app-shell-v2';
+const SHELL = ['./', 'style.css', 'app.js', 'icon.svg', 'icon-192.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));

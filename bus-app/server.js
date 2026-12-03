@@ -1,10 +1,11 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createTagoProvider } from './lib/tago.js';
-import { createMockProvider } from './lib/mock.js';
-import { createSeoulProvider, isInSeoul } from './lib/seoul.js';
+import { arrivals, info, nearby } from './lib/api.js';
+import { getProvider } from './lib/provider.js';
+
+export { createRegionalProvider, pickProvider } from './lib/provider.js';
 
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public', import.meta.url)));
 
@@ -15,58 +16,36 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
 };
 
-export function createRegionalProvider({ serviceKey, fetchImpl }) {
-  const seoul = createSeoulProvider({ serviceKey, fetchImpl });
-  const tago = createTagoProvider({ serviceKey, fetchImpl });
-  return {
-    name: 'live',
-    nearbyStops: (lat, lng) => (isInSeoul(lat, lng) ? seoul : tago).nearbyStops(lat, lng),
-    arrivals: (stopId) => (stopId.startsWith('seoul:') ? seoul : tago).arrivals(stopId),
-  };
+const API = {
+  '/api/info': (_request, provider) => info(provider),
+  '/api/nearby': nearby,
+  '/api/arrivals': arrivals,
+};
+
+async function sendResponse(res, response) {
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  res.end(Buffer.from(await response.arrayBuffer()));
 }
 
-export function pickProvider(env = process.env) {
-  const key = env.DATA_GO_KR_KEY;
-  if (key && env.BUS_MOCK !== '1') return createRegionalProvider({ serviceKey: key });
-  return createMockProvider();
-}
-
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'content-type': MIME['.json'], 'cache-control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
-
-export function createApp(provider = pickProvider()) {
+export function createApp(provider = getProvider()) {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
-      if (url.pathname === '/api/info') {
-        return sendJson(res, 200, { provider: provider.name });
-      }
-      if (url.pathname === '/api/stops/nearby') {
-        const lat = Number(url.searchParams.get('lat'));
-        const lng = Number(url.searchParams.get('lng'));
-        if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-          return sendJson(res, 400, { error: 'lat, lng 값이 올바르지 않습니다.' });
+      if (url.pathname.startsWith('/api/')) {
+        const handler = API[url.pathname];
+        if (!handler) {
+          res.writeHead(404, { 'content-type': MIME['.json'] }).end(JSON.stringify({ error: 'not found' }));
+          return;
         }
-        return sendJson(res, 200, { stops: await provider.nearbyStops(lat, lng) });
+        return await sendResponse(res, await handler(new Request(url), provider));
       }
-      const m = url.pathname.match(/^\/api\/stops\/([^/]+)\/arrivals$/);
-      if (m) {
-        const stopId = decodeURIComponent(m[1]);
-        return sendJson(res, 200, {
-          stopId,
-          updatedAt: Date.now(),
-          arrivals: await provider.arrivals(stopId),
-        });
-      }
-      if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'not found' });
 
-      const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+      const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
       const file = normalize(join(PUBLIC_DIR, rel));
-      if (!file.startsWith(PUBLIC_DIR)) {
+      if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + sep)) {
         res.writeHead(403).end();
         return;
       }
@@ -78,15 +57,15 @@ export function createApp(provider = pickProvider()) {
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Not found');
         return;
       }
-      console.error(err);
-      sendJson(res, 502, { error: '버스 정보를 가져오지 못했습니다.' });
+      console.error('server error:', err?.message);
+      res.writeHead(500, { 'content-type': MIME['.json'] }).end(JSON.stringify({ error: 'server error' }));
     }
   });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT) || 3000;
-  const provider = pickProvider();
+  const provider = getProvider();
   createApp(provider).listen(port, '0.0.0.0', () => {
     console.log(`bus-app listening on http://0.0.0.0:${port} (provider: ${provider.name})`);
   });
