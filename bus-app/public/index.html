@@ -7,10 +7,11 @@
   <title>동네버스</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="동네버스">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -22,6 +23,17 @@
 
   <main>
     <p id="status" class="status" role="status"></p>
+
+    <section id="ios-install" class="ios-install" hidden>
+      <p>아이폰 홈 화면에 설치하는 파일입니다. 이 페이지를 Safari로 연 뒤 받으세요.</p>
+      <ol>
+        <li>설치 파일을 받습니다.</li>
+        <li>설정 앱에서 다운로드된 프로파일을 설치합니다. 서명되지 않음이라고 나와도 설치하면 됩니다.</li>
+        <li>홈 화면의 동네버스를 엽니다.</li>
+      </ol>
+      <a class="install-btn" href="/api/dongnebus.mobileconfig">설치 파일 받기</a>
+      <button type="button" id="ios-install-dismiss" class="link-btn">닫기</button>
+    </section>
 
     <section id="fav-section" hidden>
       <h2>즐겨찾기</h2>
@@ -37,7 +49,7 @@
     </section>
   </main>
 
-  <p class="footer">자동 갱신 15초 · <span id="updated">-</span></p>
+  <p class="footer">자동 갱신 15초 · <span id="updated">-</span> · <a href="/api/dongnebus.mobileconfig">아이폰 설치 파일</a></p>
   <script src="app.js" type="module"></script>
 </body>
 </html>

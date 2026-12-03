@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { createApp } from '../server.js';
 import { createTagoProvider, normalizeArrivals, normalizeStops, toArray } from '../lib/tago.js';
 import { createMockProvider } from '../lib/mock.js';
@@ -82,6 +83,16 @@ test('mock arrivals count down as time passes', async () => {
   assert.equal(b.seconds, a.seconds - 30);
 });
 
+function rawHttp(port, payload) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(Number(port), '127.0.0.1', () => socket.end(payload));
+    const chunks = [];
+    socket.on('data', (chunk) => chunks.push(chunk));
+    socket.on('error', reject);
+    socket.on('end', () => resolve(Buffer.concat(chunks).toString()));
+  });
+}
+
 async function withServer(fn) {
   const server = createApp(createMockProvider());
   await new Promise((r) => server.listen(0, r));
@@ -115,9 +126,31 @@ test('HTTP API: nearby stops, arrivals, validation, static files', async () => {
     assert.equal((await fetch(`${base}/api/arrivals?stop=${encodeURIComponent('a b;c')}`)).status, 400);
     assert.equal((await fetch(`${base}/api/arrivals`)).status, 400);
     assert.equal((await fetch(`${base}/icon-192.png`)).headers.get('content-type'), 'image/png');
+    const profile = await fetch(`${base}/api/dongnebus.mobileconfig`);
+    assert.equal(profile.status, 200);
+    assert.match(profile.headers.get('content-type'), /application\/x-apple-aspen-config/);
+    assert.match(profile.headers.get('content-disposition'), /filename\*=UTF-8''%EB%8F%99%EB%84%A4%EB%B2%84%EC%8A%A4\.mobileconfig/);
+    const profileXml = await profile.text();
+    assert.match(profileXml, /com\.apple\.webClip\.managed/);
+    assert.match(profileXml, new RegExp(`<string>${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/</string>`));
+    assert.match(await (await fetch(`${base}/`)).text(), /아이폰 설치 파일/);
+    const port = new URL(base).port;
+    const injected = await rawHttp(port, `GET //evil.example/api/dongnebus.mobileconfig HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+    assert.match(injected, /^HTTP\/1\.1 400/);
+    assert.doesNotMatch(injected, /evil\.example/);
     assert.equal((await fetch(`${base}/nope.txt`)).status, 404);
     assert.equal((await fetch(`${base}/%2e%2e/package.json`)).status, 404);
   });
+});
+
+test('ios profile keeps only the site origin and rejects other urls', async () => {
+  const { iosWebClipProfile } = await import('../lib/ios-profile.js');
+  const xml = iosWebClipProfile({ url: 'https://bus.example/path?lat=1', icon: Buffer.from('png') });
+  assert.match(xml, /<string>https:\/\/bus\.example\/<\/string>/);
+  assert.doesNotMatch(xml, /lat=1/);
+  assert.match(xml, /<key>FullScreen<\/key>\s*<true\/>/);
+  assert.throws(() => iosWebClipProfile({ url: 'javascript:alert(1)', icon: Buffer.from('x') }));
+  assert.throws(() => iosWebClipProfile({ url: 'not a url', icon: Buffer.from('x') }));
 });
 
 const seoulOk = (itemList) => ({ msgHeader: { headerCd: '0', headerMsg: '정상적으로 처리되었습니다.' }, msgBody: { itemList } });
@@ -159,6 +192,26 @@ test('seoul: arrivals parse seconds, stops away, next bus and non-running messag
   assert.equal(list[1].nextSeconds, 725);
   assert.equal(list[2].seconds, null);
   assert.equal(list[2].message, '운행종료');
+});
+
+test('seoul: passenger route name and extended route types', async () => {
+  const { normalizeSeoulArrivals } = await import('../lib/seoul.js');
+  const list = normalizeSeoulArrivals([
+    { rtNm: '110A고려대', busRouteAbrv: '110A', busRouteId: '4', routeType: '3', arrmsg1: '2분후[1번째 전]', arrmsg2: '운행종료', traTime1: '120', traTime2: '0' },
+    { rtNm: '새벽A160', busRouteAbrv: '  ', busRouteId: '6', routeType: '10', arrmsg1: '운행종료', arrmsg2: '운행종료', traTime1: '0', traTime2: '0' },
+    { rtNm: 'N15', busRouteAbrv: 'N15', busRouteId: '5', routeType: '15', arrmsg1: '3분후[0번째 전]', arrmsg2: '운행종료', traTime1: '180', traTime2: '0' },
+    { rtNm: '한강01', busRouteId: '7', routeType: 14, arrmsg1: '곧 도착', arrmsg2: '운행종료', traTime1: '20', traTime2: '0' },
+    { rtNm: '동행1', busRouteAbrv: '동행1', busRouteId: '8', routeType: '13', arrmsg1: '운행종료', arrmsg2: '운행종료', traTime1: '0', traTime2: '0' },
+  ]);
+  const byRoute = Object.fromEntries(list.map((a) => [a.route, a]));
+  assert.equal(byRoute['110A'].type, '간선버스');
+  assert.equal(byRoute['110A'].stopsAway, 1);
+  assert.equal(byRoute['110A'].nextSeconds, null);
+  assert.equal(byRoute['새벽A160'].type, '관광버스');
+  assert.equal(byRoute['N15'].type, '심야버스');
+  assert.equal(byRoute['N15'].stopsAway, 0);
+  assert.equal(byRoute['한강01'].type, '한강버스');
+  assert.equal(byRoute['동행1'].type, '동행버스');
 });
 
 test('seoul provider hits ws.bus.go.kr with the key, handles empty result and API errors', async () => {

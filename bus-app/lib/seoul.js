@@ -19,6 +19,10 @@ const ROUTE_TYPES = {
   7: '인천버스',
   8: '경기버스',
   9: '폐지노선',
+  10: '관광버스',
+  13: '동행버스',
+  14: '한강버스',
+  15: '심야버스',
   0: '공용버스',
 };
 
@@ -72,6 +76,13 @@ function isRunning(msg) {
   return !!msg && !/운행종료|출발대기|운행대기/.test(msg);
 }
 
+// rtNm은 DB 관리용 이름이다. 승객에게 보이는 이름은 busRouteAbrv이고, 마을버스처럼 비어 있으면 rtNm을 쓴다.
+function routeLabel(item) {
+  const guidance = String(item.busRouteAbrv ?? '').trim();
+  if (guidance) return guidance;
+  return String(item.rtNm ?? '').trim();
+}
+
 export function normalizeSeoulArrivals(items) {
   const out = items.map((a) => {
     const running = isRunning(a.arrmsg1);
@@ -79,7 +90,7 @@ export function normalizeSeoulArrivals(items) {
     const next = isRunning(a.arrmsg2) && Number(a.traTime2) > 0 ? Number(a.traTime2) : null;
     return {
       routeId: a.busRouteId,
-      route: String(a.rtNm),
+      route: routeLabel(a),
       type: ROUTE_TYPES[a.routeType] || '',
       seconds: Number.isFinite(seconds) ? seconds : null,
       stopsAway: running ? stopsAwayFromMessage(a.arrmsg1) : null,

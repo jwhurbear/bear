@@ -248,7 +248,8 @@ function tick() {
   });
   document.querySelectorAll('.eta-sub[data-fetched-at]').forEach((el) => {
     const parts = [];
-    if (el.dataset.stopsAway !== '') parts.push(`${el.dataset.stopsAway}정거장 전`);
+    const away = Number(el.dataset.stopsAway);
+    if (el.dataset.stopsAway !== '' && away > 0) parts.push(`${away}정거장 전`);
     if (el.dataset.next !== '') {
       const left = remaining({ seconds: Number(el.dataset.next) }, Number(el.dataset.fetchedAt));
       parts.push(`다음 ${formatEta(left).text}`);
@@ -259,6 +260,22 @@ function tick() {
 
 els.refresh.addEventListener('click', () => loadNearby());
 els.locate.addEventListener('click', () => loadNearby());
+
+function showIosInstall() {
+  const el = document.getElementById('ios-install');
+  if (!el) return;
+  const key = 'bus-app:ios-install-dismissed';
+  const ua = navigator.userAgent || '';
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  el.hidden = !(ios && !standalone && localStorage.getItem(key) !== '1');
+  document.getElementById('ios-install-dismiss')?.addEventListener('click', () => {
+    localStorage.setItem(key, '1');
+    el.hidden = true;
+  });
+}
+
+showIosInstall();
 
 api('/api/info')
   .then(({ provider }) => {
