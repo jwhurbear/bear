@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-
 const PROFILE_UUID = '8F3C2A1E-6B47-4D2A-9C15-0E7B4A6D1F23';
 const CLIP_UUID = 'C1A9E4B2-5D38-4F70-A6E1-2B8C9D0E4F17';
+const APPLE_TOUCH_ICON = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAADu0lEQVR42u3dz2kbQRQHYNWRNtSG60gDKSCgEnzLMSUkFaQAH9KBT4YgMIIQCAaDMqCLiRLtm12t5u3ON/yOxtodfZp5u7N/Nu8+/BD5Zza6QOAQOAQOgUPgEDgEDoFD4BA4ROAQOAQOgUPgEDgEDoFD4BA4ROAQOAQOgUPgEDgEDoFD4BA4ROAQOAQOgUPgEDgEjupsd/v3nw8rTtlBOOpyd//89fvvYzet7GzZZTiGWTw8vhy7bGXHsxFJhOPTt1/H7lvpBDj+TlfzyOAsAwcZ2X1szCbml6Q4SgnGwf9a8/q0MY5uj02Cxy/94jBsJB88NqoNlUdGHE+HV1//5Va6qFMcvvtI6xHHdreP12XrW3KLV+INF+ea4SgdFOma8mdrXRDP3wOpcaRaaGhVksORbkTNM7fCka4Wy1OVwwEHHHDAAQcccMABBxxwwAEHHHDAAQcccMABBxxwwAEHHHDAAQcccMABBxxwwAEHHHDAAQcccMABBxxwwAEHHHDAAQcccMCxSBw5nwh+xUSeigZH6me1zpfI03nh6NFH8LnNcAw8NK3048oSf1geHBoccMABBxxwwAEHHHDAAQcccMABBxxwwAGHBgcccMABBxxwwAEHHHDAAcfqcTw8vlRdWHWDdrp07Vov24ZjjInzXvv45WdDJeWjywac7+ZEJXDUtQsvBtzu9sELd6/byodeeCPdlHdvw1HRzn+doy/svqKMwU0qmw3HvDjKEB355+VHfLP5pXxQ8C2W4+YXOKItfg/c6F/qHCNZ/P42OMbjiP//+OvQJ7aql9/CMReO2rvfboNjjrvc4IADDjjgUHOoORytOFpxnsN5joY4Rg/7vZ0hrZq2VoJjSsHY1dpKwy+oJY4py5WdrMoGp9EV4rhKzbju6zni1e7acNzsaHO5rWHB0RjHxMl49e1CadUFDoNH2mGjPQ5XGic8vZEIx+1PS+RvSZ6+mgKH4iNVqZEOx2l+SXVE2uQYOMNskhHHqT7tdggpO968Ak2N4+0oku3U1nyny1KNFgvAcW5lMEl+dmUzIlu7iG7f5GexoCK/6rArP5HsOBa0GDFiqQiO1NeZtj1bk3zwgAMOOOCAAw444IADDjjggAMOOJpeJ7ask2DZVtoWdoa0apH26fDadmurVgrzXLex4IW3u/vnyFJWkiE6uKnxm37hEDgEDoFD4BA4ROAQOAQOgUPgEDgEDoFD4BA4ROAQOAQOgUPgEDgEDoFD4BA4BA5dIHAIHAKHwCFwCBwCh8AhcEi3+QMf1bZ6veQ2lgAAAABJRU5ErkJggg==',
+  'base64',
+);
 
 function xmlEscape(value) {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -13,7 +14,7 @@ function wrap64(value) {
 }
 
 export function appleTouchIcon() {
-  return readFileSync(fileURLToPath(new URL('../public/apple-touch-icon.png', import.meta.url)));
+  return APPLE_TOUCH_ICON;
 }
 
 export function iosWebClipProfile({ url, label = '동네버스', icon }) {
