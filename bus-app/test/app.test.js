@@ -161,6 +161,26 @@ test('seoul: arrivals parse seconds, stops away, next bus and non-running messag
   assert.equal(list[2].message, '운행종료');
 });
 
+test('seoul: passenger route name and extended route types', async () => {
+  const { normalizeSeoulArrivals } = await import('../lib/seoul.js');
+  const list = normalizeSeoulArrivals([
+    { rtNm: '110A고려대', busRouteAbrv: '110A', busRouteId: '4', routeType: '3', arrmsg1: '2분후[1번째 전]', arrmsg2: '운행종료', traTime1: '120', traTime2: '0' },
+    { rtNm: '새벽A160', busRouteAbrv: '  ', busRouteId: '6', routeType: '10', arrmsg1: '운행종료', arrmsg2: '운행종료', traTime1: '0', traTime2: '0' },
+    { rtNm: 'N15', busRouteAbrv: 'N15', busRouteId: '5', routeType: '15', arrmsg1: '3분후[0번째 전]', arrmsg2: '운행종료', traTime1: '180', traTime2: '0' },
+    { rtNm: '한강01', busRouteId: '7', routeType: 14, arrmsg1: '곧 도착', arrmsg2: '운행종료', traTime1: '20', traTime2: '0' },
+    { rtNm: '동행1', busRouteAbrv: '동행1', busRouteId: '8', routeType: '13', arrmsg1: '운행종료', arrmsg2: '운행종료', traTime1: '0', traTime2: '0' },
+  ]);
+  const byRoute = Object.fromEntries(list.map((a) => [a.route, a]));
+  assert.equal(byRoute['110A'].type, '간선버스');
+  assert.equal(byRoute['110A'].stopsAway, 1);
+  assert.equal(byRoute['110A'].nextSeconds, null);
+  assert.equal(byRoute['새벽A160'].type, '관광버스');
+  assert.equal(byRoute['N15'].type, '심야버스');
+  assert.equal(byRoute['N15'].stopsAway, 0);
+  assert.equal(byRoute['한강01'].type, '한강버스');
+  assert.equal(byRoute['동행1'].type, '동행버스');
+});
+
 test('seoul provider hits ws.bus.go.kr with the key, handles empty result and API errors', async () => {
   const { createSeoulProvider } = await import('../lib/seoul.js');
   const calls = [];
