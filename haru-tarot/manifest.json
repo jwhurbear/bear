@@ -1,0 +1,35 @@
+{
+    "name": "하루 타로",
+    "short_name": "하루 타로",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#05030D",
+    "theme_color": "#05030D",
+    "description": "하루에 한 장, 오늘의 타로 카드를 뽑아보는 앱",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}
