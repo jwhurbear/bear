@@ -275,8 +275,8 @@ export default function App() {
       d.date === date ? { ...d, meals: { ...d.meals, [slot]: recipeId } } : d,
     );
     persist({ ...data, planDays });
-    setStack({ type: "menu", recipeId, slot, date });
-    showToast("메뉴를 바꿨어요");
+    setStack(null);
+    showToast(`${recipeById[recipeId]?.name ?? "메뉴"}(으)로 바꿨어요`);
   };
 
   const regenerateSelectedDay = () => {
@@ -338,7 +338,7 @@ export default function App() {
       if (d === 3)
         rows.push({
           title: `D-3 · ${lot.name}`,
-          body: `${lot.qty}${lot.unit} · 이번 주 안에 쓰면 좋아요요`,
+          body: `${lot.qty}${lot.unit} · 이번 주 안에 쓰면 좋아요`,
           level: "d3",
         });
       if (d === 1)
@@ -1307,7 +1307,7 @@ function PlanScreen({
           </p>
         </div>
         <button className="btn btn-secondary btn-sm" type="button" onClick={onRegenerate}>
-          전체
+          전체 다시
         </button>
       </div>
       <button
@@ -1401,6 +1401,9 @@ function PlanScreen({
                 <div style={{ flex: 1, textAlign: "left" }}>
                   <div className="muted" style={{ fontSize: "0.78rem" }}>
                     {SLOT_LABEL[slot]} · {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.minutes}분
+                    {recipe.allergyTags.some((t) => data.child.allergies.includes(t))
+                      ? " · 알레르기 주의"
+                      : ""}
                   </div>
                   <strong>{recipe.name}</strong>
                 </div>

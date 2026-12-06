@@ -122,25 +122,33 @@ export function swapAlternatives(
     (s) => s.recipe.id !== currentId,
   );
   if (mode === "easier") {
+    const curDiff = difficultyRank(current.difficulty);
     pool = pool
       .filter(
         (s) =>
-          s.recipe.minutes <= current.minutes ||
-          difficultyRank(s.recipe.difficulty) <= difficultyRank(current.difficulty),
+          difficultyRank(s.recipe.difficulty) < curDiff ||
+          (difficultyRank(s.recipe.difficulty) === curDiff &&
+            s.recipe.minutes < current.minutes),
       )
       .sort(
         (a, b) =>
-          a.recipe.minutes - b.recipe.minutes ||
-          difficultyRank(a.recipe.difficulty) - difficultyRank(b.recipe.difficulty),
+          difficultyRank(a.recipe.difficulty) - difficultyRank(b.recipe.difficulty) ||
+          a.recipe.minutes - b.recipe.minutes,
       );
   } else if (mode === "similar") {
     const curIds = new Set(current.ingredients.map((i) => i.ingredientId));
+    const overlapOf = (r: Recipe) =>
+      r.ingredients.filter((i) => curIds.has(i.ingredientId)).length;
     pool = pool
       .map((s) => {
-        const overlap = s.recipe.ingredients.filter((i) => curIds.has(i.ingredientId)).length;
-        return { ...s, score: s.score + overlap * 12, reasons: [...s.reasons, "재료 비슷"] };
+        const overlap = overlapOf(s.recipe);
+        return {
+          ...s,
+          score: s.score + overlap * 20,
+          reasons: overlap > 0 ? [...s.reasons, `재료 ${overlap}개 겹침`] : s.reasons,
+        };
       })
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => overlapOf(b.recipe) - overlapOf(a.recipe) || b.score - a.score);
   }
   return pool.slice(0, 6);
 }

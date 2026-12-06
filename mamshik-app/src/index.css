@@ -549,13 +549,32 @@ button {
 }
 
 .lot-row {
-  align-items: flex-start;
+  align-items: center;
+  gap: 10px;
+}
+
+.lot-row .stack {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 46%;
 }
 
 .lot-main {
   flex: 1;
   text-align: left;
   min-width: 0;
+}
+
+.seg {
+  flex-wrap: nowrap;
+}
+
+.seg button {
+  white-space: nowrap;
+  font-size: 0.78rem;
+  padding-inline: 8px;
 }
 
 .thumb {
