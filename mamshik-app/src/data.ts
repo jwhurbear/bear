@@ -38,7 +38,7 @@ export const RECIPES: Recipe[] = [
     ],
     nutritionNote: "단백질·철 보완 (추정)",
     imageUrl: "/recipes/r1.jpg",
-    imageCredit: "Unsplash · eggs & toast",
+    imageCredit: "Unsplash · breakfast plate",
     imageLicense: "Unsplash",
   },
   {
@@ -69,7 +69,7 @@ export const RECIPES: Recipe[] = [
     ],
     nutritionNote: "단백질·비타민 C (추정)",
     imageUrl: "/recipes/r3.jpg",
-    imageCredit: "Unsplash · grilled chicken",
+    imageCredit: "Unsplash · chicken dish",
     imageLicense: "Unsplash",
   },
   {
@@ -116,7 +116,7 @@ export const RECIPES: Recipe[] = [
     ],
     nutritionNote: "칼슘·간편 간식 (추정)",
     imageUrl: "/recipes/r6.jpg",
-    imageCredit: "Unsplash · yogurt",
+    imageCredit: "Unsplash · dessert bowl",
     imageLicense: "Unsplash",
   },
   {
