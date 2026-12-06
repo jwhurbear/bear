@@ -3,11 +3,11 @@ const MANIFEST = 'flutter-app-manifest';
 const TEMP = 'flutter-temp-cache';
 const CACHE_NAME = 'flutter-app-cache';
 
-const RESOURCES = {"flutter_bootstrap.js": "809d9033bd884688356e718e8e9ca2eb",
+const RESOURCES = {"flutter_bootstrap.js": "374e3ee20d9a420bbc1df66215d5a72e",
 "version.json": "c8b659d743505e5f9c16f2821ca199e8",
 "index.html": "be59a0263a90a4e38ae45cc63105cc27",
 "/": "be59a0263a90a4e38ae45cc63105cc27",
-"main.dart.js": "58c0c369c9c5810a018f015e13882a55",
+"main.dart.js": "cb0d7afa563c4a5ef5d2a7552964079b",
 "flutter.js": "888483df48293866f9f41d3d9274a779",
 "favicon.png": "b13fbc5fc538282527662410ce3abb9f",
 "icons/Icon-192.png": "6c3c15ddbc1e44708a875f6b7b661f46",
@@ -21,7 +21,7 @@ const RESOURCES = {"flutter_bootstrap.js": "809d9033bd884688356e718e8e9ca2eb",
 "assets/AssetManifest.bin.json": "37236c1f744f3a224e89d24de21b832c",
 "assets/shaders/ink_sparkle.frag": "ecc85a2e95f5e9f53123dcaf8cb9b6ce",
 "assets/AssetManifest.bin": "281fd0029d083f33fa3d6fd0527274c0",
-"assets/fonts/MaterialIcons-Regular.otf": "f0f0c1b0153d6752f982ede117df4a8e",
+"assets/fonts/MaterialIcons-Regular.otf": "93076ce94bf4247a3132ac968d005859",
 "assets/assets/cards/the_star.jpg": "6eae38866a67d347fc5aa559e4e317a6",
 "assets/assets/cards/six_of_swords.jpg": "99af7412d1b84958c131e97b66ae303f",
 "assets/assets/cards/knight_of_swords.jpg": "665b72e743e0a478112d48a063159a88",
