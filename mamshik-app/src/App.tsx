@@ -229,7 +229,7 @@ export default function App() {
           <HomeScreen
             data={data}
             todayPlan={todayPlan}
-            expiringCount={expiring.length}
+            expiring={expiring}
             onOpenMenu={(recipeId, slot) => setStack({ type: "menu", recipeId, slot })}
             onSnacks={() => setStack({ type: "snacks" })}
             onExpiring={() => setStack({ type: "expiring" })}
@@ -309,9 +309,6 @@ export default function App() {
             >
               <span className="icon">{icon}</span>
               {label}
-              {id === "home" && expiring.length > 0 && (
-                <span className="badge">{expiring.length}</span>
-              )}
               {id === "fridge" && expiring.length > 0 && (
                 <span className="badge">{expiring.length}</span>
               )}
@@ -482,33 +479,10 @@ export default function App() {
           </div>
         )}
 
-        {toast && (
-          <div
-            style={{
-              position: "absolute",
-              left: 16,
-              right: 16,
-              bottom: 78,
-              background: varInk(),
-              color: "#fff",
-              padding: "12px 14px",
-              borderRadius: 14,
-              fontSize: "0.9rem",
-              fontWeight: 600,
-              zIndex: 30,
-              animation: "fade-in 0.2s ease both",
-            }}
-          >
-            {toast}
-          </div>
-        )}
+        {toast && <div className="toast">{toast}</div>}
       </div>
     </div>
   );
-}
-
-function varInk() {
-  return "#16261d";
 }
 
 function ConsentStep({ onContinue }: { onContinue: () => void }) {
@@ -572,14 +546,18 @@ function Onboarding({
 
       {step === 0 && (
         <div className="stack gap-16">
-          <div className="hero-panel">
-            <div className="eyebrow">샘플 프로토타입</div>
-            <h1 className="brand">맘식</h1>
-            <p className="muted">
-              오늘 뭐 해줘 고민 없이, 아이 건강 메뉴부터 집 식재료 재고까지.
+          <div className="onboard-hero">
+            <div className="eyebrow">FOR MOM</div>
+            <h1 className="brand" style={{ color: "#fffdf8" }}>
+              맘식
+            </h1>
+            <p style={{ margin: "10px 0 0", opacity: 0.85 }}>
+              오늘 뭐 해줘, 그만 고민하세요.
+              <br />
+              메뉴부터 집 재료까지 한곳에서.
             </p>
           </div>
-          <p className="muted">보호자 계정으로 이용해요. 아이 실명은 받지 않아요.</p>
+          <p className="lead">보호자 계정으로 이용해요. 아이 실명은 받지 않아요.</p>
           <button className="btn btn-primary btn-block" type="button" onClick={() => setStep(1)}>
             시작하기
           </button>
@@ -707,7 +685,7 @@ function Onboarding({
 function HomeScreen({
   data,
   todayPlan,
-  expiringCount,
+  expiring,
   onOpenMenu,
   onSnacks,
   onExpiring,
@@ -716,80 +694,82 @@ function HomeScreen({
 }: {
   data: AppData;
   todayPlan: AppData["planDays"][0];
-  expiringCount: number;
+  expiring: InventoryLot[];
   onOpenMenu: (id: string, slot: MealSlot) => void;
   onSnacks: () => void;
   onExpiring: () => void;
   onShop: () => void;
   onFridge: () => void;
 }) {
+  const order: MealSlot[] = ["dinner", "breakfast", "lunch", "snack"];
+  const heroSlot =
+    order.find((slot) => {
+      if (slot === "lunch" && data.child.lunchAtSchool) return false;
+      return Boolean(todayPlan.meals[slot]);
+    }) ?? "dinner";
+  const heroId = todayPlan.meals[heroSlot];
+  const hero = heroId ? recipeById[heroId] : null;
+  const soon = expiring[0];
+
   return (
     <div className="screen">
-      <div className="row between">
-        <div>
-          <div className="eyebrow">맘식</div>
-          <h1 className="h1" style={{ marginBottom: 0 }}>
-            안녕하세요, {data.child.nickname} 맘
-          </h1>
-        </div>
-        <span className="chip active">{data.horizon === "weekly" ? "주간" : "한달"}</span>
+      <div className="row between" style={{ marginBottom: 6 }}>
+        <div className="brand-mark">맘식</div>
+        <span className="chip soft">{data.horizon === "weekly" ? "주간" : "한달"}</span>
       </div>
-      <p className="muted">오늘 메뉴만 따라오면 돼요 · 샘플 데이터</p>
+      <p className="lead">
+        {data.child.nickname}에게, 지금 이 메뉴면 충분해요
+      </p>
 
-      {expiringCount > 0 && (
-        <button className="card warn" type="button" style={{ width: "100%", textAlign: "left", marginTop: 8 }} onClick={onExpiring}>
-          <div className="row between">
-            <strong>임박 재료 {expiringCount}개</strong>
-            <span className="chip warn">확인</span>
+      {hero && (
+        <button
+          type="button"
+          className="hero-meal"
+          style={{ width: "100%", textAlign: "left", marginTop: 14 }}
+          onClick={() => onOpenMenu(hero.id, heroSlot)}
+        >
+          <div>
+            <div className="slot">지금 {SLOT_LABEL[heroSlot]} · {formatDateLabel(todayPlan.date)}</div>
+            <div className="title">{hero.name}</div>
+            <div className="meta">{hero.minutes}분 · 재료 추정 충분</div>
           </div>
-          <div className="muted">빨리 써야 할 재료로 메뉴를 제안해요</div>
+          <div
+            className="btn btn-on-dark btn-block"
+            style={{ position: "relative", zIndex: 1, marginTop: 18 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenMenu(hero.id, heroSlot);
+            }}
+          >
+            메뉴 보고 만들기
+          </div>
         </button>
       )}
 
-      <div className="card" style={{ marginTop: 12 }}>
-        <div className="row between">
-          <h2 className="h2" style={{ margin: 0 }}>
-            오늘 메뉴
-          </h2>
-          <span className="sample-tag">{formatDateLabel(todayPlan.date)}</span>
-        </div>
-        {(Object.entries(todayPlan.meals) as [MealSlot, string][]).map(([slot, rid]) => {
-          const recipe = recipeById[rid];
-          if (!recipe) return null;
-          if (slot === "lunch" && data.child.lunchAtSchool) return null;
-          return (
-            <button
-              key={slot}
-              className="meal-row"
-              type="button"
-              style={{ width: "100%", textAlign: "left" }}
-              onClick={() => onOpenMenu(rid, slot)}
-            >
-              <div>
-                <div className="muted" style={{ fontSize: "0.78rem" }}>
-                  {SLOT_LABEL[slot]}
-                </div>
-                <strong>{recipe.name}</strong>
-              </div>
-              <span className="chip">{recipe.minutes}분</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="stack gap-8" style={{ marginTop: 12 }}>
-        <button className="btn btn-primary btn-block" type="button" onClick={onSnacks}>
-          지금 해줄게 · 간식 추천
+      {soon && (
+        <button type="button" className="warn-line" style={{ width: "100%" }} onClick={onExpiring}>
+          <span>
+            {soon.name} · {daysUntil(soon.expiresAt) <= 0 ? "오늘까지" : `D-${daysUntil(soon.expiresAt)}`}
+            {expiring.length > 1 ? ` 외 ${expiring.length - 1}` : ""}
+          </span>
+          <span>보기</span>
         </button>
-        <div className="row gap-8">
-          <button className="btn btn-secondary btn-block" type="button" onClick={onFridge}>
-            냉장고
-          </button>
-          <button className="btn btn-secondary btn-block" type="button" onClick={onShop}>
-            장보기
-          </button>
-        </div>
+      )}
+
+      <div className="link-row">
+        <button className="link-pill" type="button" onClick={onSnacks}>
+          지금 간식
+        </button>
+        <button className="link-pill" type="button" onClick={onShop}>
+          장보기
+        </button>
+        <button className="link-pill" type="button" onClick={onFridge}>
+          냉장고
+        </button>
       </div>
+      <p className="sample-note" style={{ marginTop: 16 }}>
+        샘플 프로토타입 · 추정 잔량 기준
+      </p>
     </div>
   );
 }
@@ -814,28 +794,31 @@ function PlanScreen({
   return (
     <div className="screen">
       <div className="row between">
-        <h1 className="h1" style={{ margin: 0 }}>
-          식단
-        </h1>
+        <div>
+          <div className="brand-mark">식단</div>
+          <p className="lead" style={{ marginTop: 4 }}>
+            계획 단위를 고르고, 날짜만 훑어요
+          </p>
+        </div>
         <button className="btn btn-secondary btn-sm" type="button" onClick={onRegenerate}>
-          다시 짜기
+          다시
         </button>
       </div>
 
-      <div className="seg" style={{ margin: "12px 0" }}>
+      <div className="seg" style={{ margin: "14px 0 12px" }}>
         <button
           type="button"
           className={data.horizon === "weekly" ? "active" : ""}
           onClick={() => data.horizon !== "weekly" && onRequestSwitch("weekly")}
         >
-          주간
+          주간 플랜
         </button>
         <button
           type="button"
           className={data.horizon === "monthly" ? "active" : ""}
           onClick={() => data.horizon !== "monthly" && onRequestSwitch("monthly")}
         >
-          한달
+          한달 플랜
         </button>
       </div>
 
@@ -878,7 +861,7 @@ function PlanScreen({
           <h2 className="h2" style={{ margin: 0 }}>
             {formatDateLabel(selectedPlan.date)}
           </h2>
-          <span className="sample-tag">샘플</span>
+          <span className="sample-note">샘플</span>
         </div>
         {(Object.entries(selectedPlan.meals) as [MealSlot, string][]).map(([slot, rid]) => {
           const recipe = recipeById[rid];
@@ -916,50 +899,68 @@ function FridgeScreen({
   onInbound: () => void;
   onDiscard: (id: string) => void;
 }) {
-  const sorted = [...inventory].sort(
-    (a, b) => daysUntil(a.expiresAt) - daysUntil(b.expiresAt),
-  );
+  const soon = inventory
+    .filter((l) => daysUntil(l.expiresAt) <= 3)
+    .sort((a, b) => daysUntil(a.expiresAt) - daysUntil(b.expiresAt));
+  const rest = inventory
+    .filter((l) => daysUntil(l.expiresAt) > 3)
+    .sort((a, b) => a.name.localeCompare(b.name, "ko"));
+
+  const LotRow = ({ lot }: { lot: InventoryLot }) => {
+    const d = daysUntil(lot.expiresAt);
+    return (
+      <div className="list-item">
+        <div>
+          <strong>{lot.name}</strong>
+          <div className="muted">
+            약 {lot.qty}
+            {lot.unit} · {lot.expiresAt}
+          </div>
+        </div>
+        <div className="stack" style={{ alignItems: "flex-end", gap: 6 }}>
+          <span className={`chip ${d <= 0 ? "danger" : d <= 3 ? "warn" : "soft"}`}>
+            {d <= 0 ? "오늘" : d <= 3 ? `D-${d}` : "여유"}
+          </span>
+          {d <= 3 && (
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => onDiscard(lot.id)}>
+              폐기
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="screen">
       <div className="row between">
         <div>
-          <h1 className="h1" style={{ margin: 0 }}>
-            냉장고
-          </h1>
-          <p className="muted" style={{ margin: "4px 0 0" }}>
-            추정 잔량 · 완벽한 재고가 아니에요
+          <div className="brand-mark">냉장고</div>
+          <p className="lead" style={{ marginTop: 4 }}>
+            완벽한 재고가 아니라, 쓸 만한 추정이에요
           </p>
         </div>
         <button className="btn btn-primary btn-sm" type="button" onClick={onInbound}>
-          + 입고
+          입고
         </button>
       </div>
-      <div className="card" style={{ marginTop: 12 }}>
-        {sorted.map((lot) => {
-          const d = daysUntil(lot.expiresAt);
-          return (
-            <div key={lot.id} className="list-item">
-              <div>
-                <strong>{lot.name}</strong>
-                <div className="muted">
-                  {lot.qty}
-                  {lot.unit} · {lot.expiresAt}
-                </div>
-              </div>
-              <div className="stack gap-8" style={{ alignItems: "flex-end" }}>
-                <span className={`chip ${d <= 0 ? "danger" : d <= 3 ? "warn" : ""}`}>
-                  {d <= 0 ? "오늘" : d <= 3 ? `D-${d}` : "여유"}
-                </span>
-                {d <= 3 && (
-                  <button className="btn btn-ghost btn-sm" type="button" onClick={() => onDiscard(lot.id)}>
-                    폐기
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
+
+      <div className="est-banner" style={{ marginTop: 14 }}>
+        <div>
+          <strong>추정 잔량</strong>
+          <div>조리·입고를 반영한 참고값이에요. 다르면 바로 조정하세요.</div>
+        </div>
       </div>
+
+      {soon.length > 0 && (
+        <>
+          <div className="section-label">빨리 써야 해요</div>
+          <div className="card">{soon.map((lot) => <LotRow key={lot.id} lot={lot} />)}</div>
+        </>
+      )}
+
+      <div className="section-label">여유 있는 재료</div>
+      <div className="card quiet">{rest.map((lot) => <LotRow key={lot.id} lot={lot} />)}</div>
     </div>
   );
 }
@@ -977,11 +978,11 @@ function ShopScreen({
 }) {
   return (
     <div className="screen">
-      <h1 className="h1" style={{ marginTop: 0 }}>
-        장보기
-      </h1>
-      <p className="muted">이번 주 필요량 − 추정 재고</p>
-      <div className="row gap-8" style={{ margin: "10px 0" }}>
+      <div className="brand-mark">장보기</div>
+      <p className="lead" style={{ marginTop: 4 }}>
+        이번 주 부족분만 모아봤어요
+      </p>
+      <div className="row" style={{ margin: "12px 0", gap: 8 }}>
         <span className="chip active">이번 주</span>
         <span className="chip">오늘</span>
         <span className="chip">남은 기간</span>
@@ -1037,11 +1038,12 @@ function MyScreen({
 }) {
   return (
     <div className="screen">
-      <h1 className="h1" style={{ marginTop: 0 }}>
-        마이
-      </h1>
-      <div className="card accent">
-        <strong>{data.child.nickname}</strong>
+      <div className="brand-mark">마이</div>
+      <p className="lead" style={{ marginTop: 4 }}>
+        아이 정보와 기본 설정을 관리해요
+      </p>
+      <div className="card accent" style={{ marginTop: 14 }}>
+        <strong style={{ fontSize: "1.1rem" }}>{data.child.nickname}</strong>
         <div className="muted">
           {data.child.grade} · {data.child.lunchAtSchool ? "급식" : "도시락"} · 알레르기{" "}
           {data.child.allergies.length || "없음"}
@@ -1126,8 +1128,11 @@ function MenuDetail({
       </div>
       <div className="overlay-body stack gap-12">
         <div>
-          <h1 className="h1">{recipe.name}</h1>
-          <p className="muted">{recipe.minutes}분 · {recipe.nutritionNote}</p>
+          <div className="eyebrow">{SLOT_LABEL[slot]}</div>
+          <h1 className="h1" style={{ fontFamily: "var(--font-brand)", fontSize: "2rem" }}>
+            {recipe.name}
+          </h1>
+          <p className="lead">{recipe.minutes}분 · {recipe.nutritionNote}</p>
         </div>
         <div className="card">
           <h2 className="h2">재료 · 정량</h2>
