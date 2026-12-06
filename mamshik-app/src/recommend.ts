@@ -52,6 +52,7 @@ export function rankRecipes(
 
   for (const recipe of RECIPES) {
     if (preferredSlot && recipe.slot !== preferredSlot) continue;
+    if (recipe.allergyTags.some((t) => child.allergies.includes(t))) continue;
     if (recipe.ingredients.some((i) => blocked.has(i.name))) continue;
 
     let covered = 0;
@@ -96,11 +97,56 @@ export function rankRecipes(
       score += 6;
       reasons.push("빠른 조리");
     }
+    if (recipe.difficulty === "easy") {
+      score += 4;
+    }
     if (reasons.length === 0) reasons.push("아이 프로필 기준 후보");
     scored.push({ recipe, score, reasons, coverage, missing });
   }
 
   return scored.sort((a, b) => b.score - a.score);
+}
+
+export type SwapMode = "any" | "similar" | "easier";
+
+/** Alternatives for meal swap UI. */
+export function swapAlternatives(
+  currentId: string,
+  inventory: InventoryLot[],
+  child: ChildProfile,
+  mode: SwapMode,
+): ScoredRecipe[] {
+  const current = recipeById[currentId];
+  if (!current) return [];
+  let pool = rankRecipes(inventory, child, current.slot).filter(
+    (s) => s.recipe.id !== currentId,
+  );
+  if (mode === "easier") {
+    pool = pool
+      .filter(
+        (s) =>
+          s.recipe.minutes <= current.minutes ||
+          difficultyRank(s.recipe.difficulty) <= difficultyRank(current.difficulty),
+      )
+      .sort(
+        (a, b) =>
+          a.recipe.minutes - b.recipe.minutes ||
+          difficultyRank(a.recipe.difficulty) - difficultyRank(b.recipe.difficulty),
+      );
+  } else if (mode === "similar") {
+    const curIds = new Set(current.ingredients.map((i) => i.ingredientId));
+    pool = pool
+      .map((s) => {
+        const overlap = s.recipe.ingredients.filter((i) => curIds.has(i.ingredientId)).length;
+        return { ...s, score: s.score + overlap * 12, reasons: [...s.reasons, "재료 비슷"] };
+      })
+      .sort((a, b) => b.score - a.score);
+  }
+  return pool.slice(0, 6);
+}
+
+function difficultyRank(d: Recipe["difficulty"]) {
+  return d === "easy" ? 0 : d === "normal" ? 1 : 2;
 }
 
 export type IngredientTip = {
@@ -190,7 +236,7 @@ function pickDiverse(
   return pool[cursor % n]?.recipe;
 }
 
-/** Rebuild upcoming plan days preferring high-coverage recipes (simulated AI). */
+/** Rebuild upcoming plan days preferring high-coverage recipes (simulated AI). Locked slots kept. */
 export function rebuildPlanFromStock(
   current: PlanDay[],
   inventory: InventoryLot[],
@@ -200,54 +246,93 @@ export function rebuildPlanFromStock(
   const dinnerPool = rankRecipes(inventory, child, "dinner");
   const breakfastPool = rankRecipes(inventory, child, "breakfast");
   const snackPool = rankRecipes(inventory, child, "snack");
+  const lunchPool = rankRecipes(inventory, child, "lunch");
 
   let di = 0;
   let bi = 0;
   let si = 0;
+  let li = 0;
   const recentDinner: string[] = [];
   const recentBreakfast: string[] = [];
   const recentSnack: string[] = [];
+  const recentLunch: string[] = [];
 
   return current.map((day) => {
     if (day.date < fromDate) return day;
+    const locked = day.locked ?? {};
     const usedToday = new Set<string>();
-
-    const breakfast = pickDiverse(breakfastPool, bi++, usedToday, recentBreakfast);
-    if (breakfast) {
-      usedToday.add(breakfast.id);
-      recentBreakfast.push(breakfast.id);
-      if (recentBreakfast.length > 3) recentBreakfast.shift();
+    for (const [slot, on] of Object.entries(locked)) {
+      if (on && day.meals[slot as MealSlot]) usedToday.add(day.meals[slot as MealSlot]!);
     }
 
-    const dinner = pickDiverse(dinnerPool, di++, usedToday, recentDinner);
-    if (dinner) {
-      usedToday.add(dinner.id);
-      recentDinner.push(dinner.id);
-      if (recentDinner.length > 3) recentDinner.shift();
-    }
+    const meals: PlanDay["meals"] = { ...day.meals };
 
-    const snack = pickDiverse(snackPool, si++, usedToday, recentSnack);
-    if (snack) {
-      usedToday.add(snack.id);
-      recentSnack.push(snack.id);
-      if (recentSnack.length > 3) recentSnack.shift();
+    if (!locked.breakfast) {
+      const breakfast = pickDiverse(breakfastPool, bi++, usedToday, recentBreakfast);
+      if (breakfast) {
+        meals.breakfast = breakfast.id;
+        usedToday.add(breakfast.id);
+        recentBreakfast.push(breakfast.id);
+        if (recentBreakfast.length > 3) recentBreakfast.shift();
+      }
+    } else {
+      bi++;
     }
 
     const weekend = [0, 6].includes(new Date(day.date + "T12:00:00").getDay());
-    return {
-      date: day.date,
-      meals: {
-        breakfast: breakfast?.id ?? day.meals.breakfast,
-        ...(weekend && !child.lunchAtSchool
-          ? { lunch: day.meals.lunch ?? "r10" }
-          : child.lunchAtSchool
-            ? {}
-            : { lunch: day.meals.lunch }),
-        dinner: dinner?.id ?? day.meals.dinner,
-        snack: snack?.id ?? day.meals.snack,
-      },
-    };
+    if (!child.lunchAtSchool || weekend) {
+      if (!locked.lunch) {
+        const lunch = pickDiverse(lunchPool, li++, usedToday, recentLunch);
+        if (lunch) {
+          meals.lunch = lunch.id;
+          usedToday.add(lunch.id);
+          recentLunch.push(lunch.id);
+          if (recentLunch.length > 3) recentLunch.shift();
+        } else if (weekend) {
+          meals.lunch = day.meals.lunch ?? "r10";
+        }
+      } else {
+        li++;
+      }
+    } else {
+      delete meals.lunch;
+    }
+
+    if (!locked.dinner) {
+      const dinner = pickDiverse(dinnerPool, di++, usedToday, recentDinner);
+      if (dinner) {
+        meals.dinner = dinner.id;
+        usedToday.add(dinner.id);
+        recentDinner.push(dinner.id);
+        if (recentDinner.length > 3) recentDinner.shift();
+      }
+    } else {
+      di++;
+    }
+
+    if (!locked.snack) {
+      const snack = pickDiverse(snackPool, si++, usedToday, recentSnack);
+      if (snack) {
+        meals.snack = snack.id;
+        usedToday.add(snack.id);
+        recentSnack.push(snack.id);
+        if (recentSnack.length > 3) recentSnack.shift();
+      }
+    } else {
+      si++;
+    }
+
+    return { date: day.date, meals, locked: day.locked };
   });
+}
+
+/** Regenerate only unlocked slots for a single day. */
+export function regenerateDayKeepingLocks(
+  day: PlanDay,
+  inventory: InventoryLot[],
+  child: ChildProfile,
+): PlanDay {
+  return rebuildPlanFromStock([day], inventory, child, day.date)[0] ?? day;
 }
 
 export function recipesUsingIngredient(ingredientId: string): Recipe[] {

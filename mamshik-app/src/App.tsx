@@ -1,12 +1,15 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ALLERGY_OPTIONS,
+  DIFFICULTY_LABEL,
   INITIAL_INVENTORY,
   SLOT_LABEL,
   buildMonthPlan,
   buildWeekPlan,
+  dateOffset,
   daysUntil,
   formatDateLabel,
+  packForIngredient,
   recipeById,
 } from "./data";
 import {
@@ -14,7 +17,10 @@ import {
   recommendIngredients,
   rebuildPlanFromStock,
   recipesUsingIngredient,
+  regenerateDayKeepingLocks,
+  swapAlternatives,
   withParticle,
+  type SwapMode,
 } from "./recommend";
 import type {
   AppData,
@@ -26,12 +32,29 @@ import type {
   TabId,
 } from "./types";
 
-const STORAGE_KEY = "mamshik-mvp-v1";
+const STORAGE_KEY = "mamshik-mvp-v2";
+
+function normalizeData(raw: AppData): AppData {
+  return {
+    ...raw,
+    inventory: (raw.inventory ?? []).map((l) => ({
+      ...l,
+      estimated: l.estimated ?? true,
+    })),
+    planDays: (raw.planDays ?? []).map((d) => ({
+      ...d,
+      locked: d.locked ?? {},
+    })),
+    shopChecked: raw.shopChecked ?? [],
+    savedPlans: raw.savedPlans ?? {},
+    mockAlertsEnabled: raw.mockAlertsEnabled ?? true,
+  };
+}
 
 function loadData(): AppData | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as AppData) : null;
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem("mamshik-mvp-v1");
+    return raw ? normalizeData(JSON.parse(raw) as AppData) : null;
   } catch {
     return null;
   }
@@ -66,6 +89,8 @@ export default function App() {
         inventory: INITIAL_INVENTORY,
         planDays: buildWeekPlan(),
         shopChecked: [],
+        savedPlans: {},
+        mockAlertsEnabled: true,
       },
   );
   const [tab, setTab] = useState<TabId>("home");
@@ -73,14 +98,18 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(todayIso());
   const [stack, setStack] = useState<
     | null
-    | { type: "menu"; recipeId: string; slot: MealSlot }
+    | { type: "menu"; recipeId: string; slot: MealSlot; date?: string }
     | { type: "snacks" }
     | { type: "expiring" }
     | { type: "inbound" }
     | { type: "ai" }
     | { type: "tips" }
     | { type: "useLot"; lotId: string }
+    | { type: "swap"; date: string; slot: MealSlot; recipeId: string }
+    | { type: "editLot"; lotId: string }
+    | { type: "alerts" }
   >(null);
+  const [swapMode, setSwapMode] = useState<SwapMode>("any");
   const [cookRecipe, setCookRecipe] = useState<Recipe | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [switchConfirm, setSwitchConfirm] = useState<Horizon | null>(null);
@@ -154,6 +183,7 @@ export default function App() {
     const ready: Recipe[] = [];
     const almost: { recipe: Recipe; missing: string }[] = [];
     for (const r of Object.values(recipeById).filter((x) => x.slot === "snack")) {
+      if (r.allergyTags.some((t) => data.child.allergies.includes(t))) continue;
       if (r.ingredients.some((i) => blocked.has(i.name))) continue;
       const missing = r.ingredients.filter(
         (i) => (stock.get(i.ingredientId) ?? 0) < i.qty,
@@ -187,7 +217,7 @@ export default function App() {
     persist({ ...data, planDays });
     setStack(null);
     setTab("plan");
-    showToast("남은 재료 위주로 식단을 다시 짰어요");
+    showToast("잠긴 끼니 빼고 남은 재료로 다시 짰어요");
   };
 
   const deductRecipe = (recipe: Recipe) => {
@@ -198,7 +228,11 @@ export default function App() {
         if (lot.ingredientId !== ing.ingredientId || left <= 0) return lot;
         const use = Math.min(lot.qty, left);
         left -= use;
-        return { ...lot, qty: Math.round((lot.qty - use) * 10) / 10 };
+        return {
+          ...lot,
+          qty: Math.round((lot.qty - use) * 10) / 10,
+          estimated: true,
+        };
       });
     }
     inv = inv.filter((l) => l.qty > 0);
@@ -209,12 +243,119 @@ export default function App() {
   };
 
   const setHorizon = (horizon: Horizon) => {
-    const planDays = horizon === "weekly" ? buildWeekPlan() : buildMonthPlan();
-    persist({ ...data, horizon, planDays });
+    const savedPlans = {
+      ...(data.savedPlans ?? {}),
+      [data.horizon]: data.planDays,
+    };
+    const planDays =
+      savedPlans[horizon] ??
+      (horizon === "weekly" ? buildWeekPlan() : buildMonthPlan());
+    persist({ ...data, horizon, planDays, savedPlans });
     setSelectedDate(todayIso());
     setSwitchConfirm(null);
-    showToast(horizon === "weekly" ? "주간 플랜으로 바꿨어요" : "한달 플랜으로 바꿨어요");
+    showToast(
+      horizon === "weekly"
+        ? "주간 플랜으로 바꿨어요 (이전 식단 보관)"
+        : "한달 플랜으로 바꿨어요 (이전 식단 보관)",
+    );
   };
+
+  const toggleLock = (date: string, slot: MealSlot) => {
+    const planDays = data.planDays.map((d) => {
+      if (d.date !== date) return d;
+      const locked = { ...(d.locked ?? {}) };
+      locked[slot] = !locked[slot];
+      return { ...d, locked };
+    });
+    persist({ ...data, planDays });
+  };
+
+  const applySwap = (date: string, slot: MealSlot, recipeId: string) => {
+    const planDays = data.planDays.map((d) =>
+      d.date === date ? { ...d, meals: { ...d.meals, [slot]: recipeId } } : d,
+    );
+    persist({ ...data, planDays });
+    setStack({ type: "menu", recipeId, slot, date });
+    showToast("메뉴를 바꿨어요");
+  };
+
+  const regenerateSelectedDay = () => {
+    const planDays = data.planDays.map((d) =>
+      d.date === selectedDate
+        ? regenerateDayKeepingLocks(d, data.inventory, data.child)
+        : d,
+    );
+    persist({ ...data, planDays });
+    showToast("잠긴 끼니만 남기고 이날을 다시 짰어요");
+  };
+
+  const buyCheckedInbound = () => {
+    const now = Date.now();
+    const lots: InventoryLot[] = [];
+    for (const id of data.shopChecked) {
+      const item = shopping.find((s) => s.id === id);
+      if (!item) continue;
+      const pack = packForIngredient(id, {
+        name: item.name,
+        need: item.need,
+        unit: item.unit,
+      });
+      lots.push({
+        id: `l${now}-${id}`,
+        ingredientId: id,
+        name: pack.name,
+        qty: Math.max(pack.qty, item.need),
+        unit: pack.unit,
+        expiresAt: dateOffset(pack.shelfDays),
+        estimated: false,
+      });
+    }
+    if (lots.length === 0) {
+      showToast("체크한 재료가 없어요");
+      return;
+    }
+    persist({
+      ...data,
+      inventory: [...data.inventory, ...lots],
+      shopChecked: [],
+    });
+    setStack(null);
+    setTab("fridge");
+    showToast(`${lots.length}개 재료를 냉장고에 넣었어요`);
+  };
+
+  const updateLot = (lotId: string, patch: Partial<InventoryLot>) => {
+    const inventory = data.inventory
+      .map((l) => (l.id === lotId ? { ...l, ...patch } : l))
+      .filter((l) => l.qty > 0);
+    persist({ ...data, inventory });
+  };
+
+  const mockAlerts = useMemo(() => {
+    const rows: { title: string; body: string; level: "d3" | "d1" | "today" }[] = [];
+    for (const lot of data.inventory) {
+      const d = daysUntil(lot.expiresAt);
+      if (d === 3)
+        rows.push({
+          title: `D-3 · ${lot.name}`,
+          body: `${lot.qty}${lot.unit} · 이번 주 안에 쓰면 좋아요요`,
+          level: "d3",
+        });
+      if (d === 1)
+        rows.push({
+          title: `D-1 · ${lot.name}`,
+          body: `내일까지 · ${lot.openedAt ? "개봉됨" : "미개봉"}`,
+          level: "d1",
+        });
+      if (d <= 0)
+        rows.push({
+          title: `오늘 · ${lot.name}`,
+          body: "오늘 안에 쓰거나 폐기해 주세요 (모의 알림)",
+          level: "today",
+        });
+    }
+    return rows;
+  }, [data.inventory]);
 
   const addSampleInbound = () => {
     const lot: InventoryLot = {
@@ -223,11 +364,8 @@ export default function App() {
       name: "사과",
       qty: 3,
       unit: "개",
-      expiresAt: (() => {
-        const d = new Date();
-        d.setDate(d.getDate() + 7);
-        return d.toISOString().slice(0, 10);
-      })(),
+      expiresAt: dateOffset(7),
+      estimated: false,
     };
     persist({ ...data, inventory: [...data.inventory, lot] });
     setStack(null);
@@ -280,7 +418,14 @@ export default function App() {
             selectedDate={selectedDate}
             setSelectedDate={setSelectedDate}
             selectedPlan={selectedPlan}
-            onOpenMenu={(recipeId, slot) => setStack({ type: "menu", recipeId, slot })}
+            onOpenMenu={(recipeId, slot) =>
+              setStack({ type: "menu", recipeId, slot, date: selectedDate })
+            }
+            onSwapMeal={(recipeId, slot) => {
+              setSwapMode("any");
+              setStack({ type: "swap", date: selectedDate, slot, recipeId });
+            }}
+            onToggleLock={(slot) => toggleLock(selectedDate, slot)}
             onRequestSwitch={(h) => setSwitchConfirm(h)}
             onRegenerate={() => {
               const planDays =
@@ -288,13 +433,17 @@ export default function App() {
               persist({ ...data, planDays });
               showToast("식단을 다시 구성했어요");
             }}
+            onRegenerateDay={regenerateSelectedDay}
             onLeftoverRebuild={applyLeftoverRebuild}
           />
         )}
         {tab === "fridge" && (
           <FridgeScreen
             inventory={data.inventory}
+            alertsCount={data.mockAlertsEnabled ? mockAlerts.length : 0}
             onInbound={() => setStack({ type: "inbound" })}
+            onAlerts={() => setStack({ type: "alerts" })}
+            onEditLot={(lotId) => setStack({ type: "editLot", lotId })}
             onUseLot={(lotId) => setStack({ type: "useLot", lotId })}
             onDiscard={(id) => {
               persist({
@@ -316,19 +465,25 @@ export default function App() {
               else set.add(id);
               persist({ ...data, shopChecked: [...set] });
             }}
-            onInbound={() => setStack({ type: "inbound" })}
+            onBuyChecked={buyCheckedInbound}
             onTips={() => setStack({ type: "tips" })}
           />
         )}
         {tab === "my" && (
           <MyScreen
             data={data}
+            alertsCount={mockAlerts.length}
             onReset={() => {
               localStorage.removeItem(STORAGE_KEY);
+              localStorage.removeItem("mamshik-mvp-v1");
               window.location.reload();
             }}
             onHorizon={(h) => setSwitchConfirm(h)}
             setChild={(child) => persist({ ...data, child })}
+            onToggleAlerts={() =>
+              persist({ ...data, mockAlertsEnabled: !data.mockAlertsEnabled })
+            }
+            onOpenAlerts={() => setStack({ type: "alerts" })}
           />
         )}
 
@@ -369,21 +524,193 @@ export default function App() {
             onClose={() => setStack(null)}
             onCook={() => setCookRecipe(recipeById[stack.recipeId])}
             onSwap={() => {
-              const alts = Object.values(recipeById).filter(
-                (r) => r.slot === stack.slot && r.id !== stack.recipeId,
-              );
-              if (!alts.length) return;
-              const next = alts[0];
-              const planDays = data.planDays.map((d) =>
-                d.date === (selectedPlan?.date ?? todayIso())
-                  ? { ...d, meals: { ...d.meals, [stack.slot]: next.id } }
-                  : d,
-              );
-              persist({ ...data, planDays });
-              setStack({ type: "menu", recipeId: next.id, slot: stack.slot });
-              showToast(`${next.name}(으)로 바꿨어요`);
+              setSwapMode("any");
+              setStack({
+                type: "swap",
+                date: stack.date ?? selectedDate,
+                slot: stack.slot,
+                recipeId: stack.recipeId,
+              });
             }}
           />
+        )}
+
+        {stack?.type === "swap" && (
+          <Overlay title="메뉴 바꾸기" onClose={() => setStack(null)}>
+            <p className="lead">비슷한 · 더 쉬운 · 전체 후보 중에서 골라요.</p>
+            <div className="seg" style={{ margin: "12px 0" }}>
+              {(
+                [
+                  ["any", "전체"],
+                  ["similar", "비슷"],
+                  ["easier", "더 쉬움"],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={swapMode === mode ? "active" : ""}
+                  onClick={() => setSwapMode(mode)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="stack gap-8">
+              {swapAlternatives(
+                stack.recipeId,
+                data.inventory,
+                data.child,
+                swapMode,
+              ).map(({ recipe, reasons, coverage }) => (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  className="card"
+                  style={{ textAlign: "left" }}
+                  onClick={() => applySwap(stack.date, stack.slot, recipe.id)}
+                >
+                  <div className="row gap-12">
+                    <img className="thumb" src={recipe.imageUrl} alt="" />
+                    <div style={{ flex: 1 }}>
+                      <strong>{recipe.name}</strong>
+                      <div className="muted" style={{ fontSize: "0.8rem" }}>
+                        {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.minutes}분 · 보유{" "}
+                        {Math.round(coverage * 100)}%
+                      </div>
+                      <div className="muted" style={{ fontSize: "0.78rem" }}>
+                        {reasons.slice(0, 2).join(" · ")}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              ))}
+              {swapAlternatives(stack.recipeId, data.inventory, data.child, swapMode)
+                .length === 0 && <p className="muted">바꿀 메뉴가 없어요.</p>}
+            </div>
+          </Overlay>
+        )}
+
+        {stack?.type === "editLot" && (() => {
+          const lot = data.inventory.find((l) => l.id === stack.lotId);
+          if (!lot) return null;
+          return (
+            <Overlay title={`${lot.name} 재고 수정`} onClose={() => setStack(null)}>
+              <p className="lead">수량·유통기한·개봉일을 손으로 맞춰요.</p>
+              <div className="stack gap-12" style={{ marginTop: 12 }}>
+                <div className="field">
+                  <label>수량 ({lot.unit})</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={lot.unit === "개" || lot.unit === "장" ? 1 : 10}
+                    value={lot.qty}
+                    onChange={(e) =>
+                      updateLot(lot.id, {
+                        qty: Number(e.target.value),
+                        estimated: false,
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>유통기한</label>
+                  <input
+                    type="date"
+                    value={lot.expiresAt}
+                    onChange={(e) => updateLot(lot.id, { expiresAt: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>개봉일 (선택)</label>
+                  <input
+                    type="date"
+                    value={lot.openedAt ?? ""}
+                    onChange={(e) =>
+                      updateLot(lot.id, {
+                        openedAt: e.target.value || undefined,
+                      })
+                    }
+                  />
+                </div>
+                <div className="row gap-8">
+                  <span className={`chip ${lot.estimated !== false ? "warn" : "soft"}`}>
+                    {lot.estimated !== false ? "추정" : "확인됨"}
+                  </span>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    type="button"
+                    onClick={() => updateLot(lot.id, { estimated: false })}
+                  >
+                    확인 완료
+                  </button>
+                </div>
+                <button
+                  className="btn btn-secondary btn-block"
+                  type="button"
+                  onClick={() => {
+                    const half = Math.round((lot.qty / 2) * 10) / 10;
+                    updateLot(lot.id, { qty: half, estimated: false });
+                    showToast("절반만 남기고 부분 폐기했어요");
+                  }}
+                >
+                  절반 폐기 (부분)
+                </button>
+                <button
+                  className="btn btn-ghost btn-block"
+                  type="button"
+                  onClick={() => {
+                    persist({
+                      ...data,
+                      inventory: data.inventory.filter((l) => l.id !== lot.id),
+                    });
+                    setStack(null);
+                    showToast("전부 폐기했어요");
+                  }}
+                >
+                  전부 폐기
+                </button>
+                <button
+                  className="btn btn-primary btn-block"
+                  type="button"
+                  onClick={() => setStack({ type: "useLot", lotId: lot.id })}
+                >
+                  이 재료로 만들기
+                </button>
+              </div>
+            </Overlay>
+          );
+        })()}
+
+        {stack?.type === "alerts" && (
+          <Overlay title="임박 알림 (모의)" onClose={() => setStack(null)}>
+            <p className="lead">
+              로컬 미리보기예요. 실제 푸시·서버 알림은 아직 없어요.
+            </p>
+            <label className="row gap-8" style={{ margin: "12px 0" }}>
+              <input
+                type="checkbox"
+                checked={data.mockAlertsEnabled !== false}
+                onChange={() =>
+                  persist({ ...data, mockAlertsEnabled: !data.mockAlertsEnabled })
+                }
+              />
+              <span>모의 알림 켜두기</span>
+            </label>
+            <div className="stack gap-8">
+              {mockAlerts.length === 0 && (
+                <p className="muted">지금은 D-3/D-1/당일 대상이 없어요.</p>
+              )}
+              {mockAlerts.map((a) => (
+                <div key={a.title + a.body} className="card warn">
+                  <strong>{a.title}</strong>
+                  <p className="muted" style={{ marginBottom: 0 }}>
+                    {a.body}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </Overlay>
         )}
 
         {stack?.type === "snacks" && (
@@ -951,8 +1278,11 @@ function PlanScreen({
   setSelectedDate,
   selectedPlan,
   onOpenMenu,
+  onSwapMeal,
+  onToggleLock,
   onRequestSwitch,
   onRegenerate,
+  onRegenerateDay,
   onLeftoverRebuild,
 }: {
   data: AppData;
@@ -960,8 +1290,11 @@ function PlanScreen({
   setSelectedDate: (d: string) => void;
   selectedPlan: AppData["planDays"][0];
   onOpenMenu: (id: string, slot: MealSlot) => void;
+  onSwapMeal: (id: string, slot: MealSlot) => void;
+  onToggleLock: (slot: MealSlot) => void;
   onRequestSwitch: (h: Horizon) => void;
   onRegenerate: () => void;
+  onRegenerateDay: () => void;
   onLeftoverRebuild: () => void;
 }) {
   return (
@@ -970,11 +1303,11 @@ function PlanScreen({
         <div>
           <div className="brand-mark">식단</div>
           <p className="lead" style={{ marginTop: 4 }}>
-            계획 단위를 고르고, 날짜만 훑어요
+            잠그고 · 바꾸고 · 다시 짜요
           </p>
         </div>
         <button className="btn btn-secondary btn-sm" type="button" onClick={onRegenerate}>
-          다시
+          전체
         </button>
       </div>
       <button
@@ -984,6 +1317,14 @@ function PlanScreen({
         onClick={onLeftoverRebuild}
       >
         남은 재료로 남은 기간 다시 짜기
+      </button>
+      <button
+        className="btn btn-secondary btn-block"
+        type="button"
+        style={{ marginTop: 8 }}
+        onClick={onRegenerateDay}
+      >
+        이날만 · 잠긴 끼니 유지하고 재생성
       </button>
 
       <div className="seg" style={{ margin: "14px 0 12px" }}>
@@ -1042,28 +1383,45 @@ function PlanScreen({
           <h2 className="h2" style={{ margin: 0 }}>
             {formatDateLabel(selectedPlan.date)}
           </h2>
-          <span className="sample-note">샘플</span>
+          <span className="sample-note">잠금 유지</span>
         </div>
         {(Object.entries(selectedPlan.meals) as [MealSlot, string][]).map(([slot, rid]) => {
           const recipe = recipeById[rid];
           if (!recipe) return null;
           if (slot === "lunch" && data.child.lunchAtSchool) return null;
+          const locked = Boolean(selectedPlan.locked?.[slot]);
           return (
-            <button
-              key={slot}
-              className="meal-row"
-              type="button"
-              onClick={() => onOpenMenu(rid, slot)}
-            >
-              <img className="thumb" src={recipe.imageUrl} alt="" />
-              <div style={{ flex: 1 }}>
-                <div className="muted" style={{ fontSize: "0.78rem" }}>
-                  {SLOT_LABEL[slot]}
+            <div key={slot} className="meal-row meal-row-edit">
+              <button
+                type="button"
+                className="meal-row-main"
+                onClick={() => onOpenMenu(rid, slot)}
+              >
+                <img className="thumb" src={recipe.imageUrl} alt="" />
+                <div style={{ flex: 1, textAlign: "left" }}>
+                  <div className="muted" style={{ fontSize: "0.78rem" }}>
+                    {SLOT_LABEL[slot]} · {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.minutes}분
+                  </div>
+                  <strong>{recipe.name}</strong>
                 </div>
-                <strong>{recipe.name}</strong>
+              </button>
+              <div className="meal-actions">
+                <button
+                  type="button"
+                  className={`chip ${locked ? "warn" : "soft"}`}
+                  onClick={() => onToggleLock(slot)}
+                >
+                  {locked ? "잠김" : "잠금"}
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => onSwapMeal(rid, slot)}
+                >
+                  바꾸기
+                </button>
               </div>
-              <span className="chip">보기</span>
-            </button>
+            </div>
           );
         })}
       </div>
@@ -1073,12 +1431,18 @@ function PlanScreen({
 
 function FridgeScreen({
   inventory,
+  alertsCount,
   onInbound,
+  onAlerts,
+  onEditLot,
   onUseLot,
   onDiscard,
 }: {
   inventory: InventoryLot[];
+  alertsCount: number;
   onInbound: () => void;
+  onAlerts: () => void;
+  onEditLot: (lotId: string) => void;
   onUseLot: (lotId: string) => void;
   onDiscard: (id: string) => void;
 }) {
@@ -1092,31 +1456,35 @@ function FridgeScreen({
   const LotRow = ({ lot }: { lot: InventoryLot }) => {
     const d = daysUntil(lot.expiresAt);
     return (
-      <button type="button" className="list-item" onClick={() => onUseLot(lot.id)}>
-        <div>
-          <strong>{lot.name}</strong>
-          <div className="muted">
-            약 {lot.qty}
-            {lot.unit} · {lot.expiresAt}
+      <div className="list-item lot-row">
+        <button type="button" className="lot-main" onClick={() => onEditLot(lot.id)}>
+          <div>
+            <strong>{lot.name}</strong>
+            <div className="muted">
+              {lot.estimated !== false ? "약 " : ""}
+              {lot.qty}
+              {lot.unit} · {lot.expiresAt}
+              {lot.openedAt ? ` · 개봉 ${lot.openedAt}` : ""}
+            </div>
           </div>
-        </div>
+        </button>
         <div className="stack" style={{ alignItems: "flex-end", gap: 6 }}>
+          <span className={`chip ${lot.estimated !== false ? "warn" : "soft"}`}>
+            {lot.estimated !== false ? "추정" : "확인"}
+          </span>
           <span className={`chip ${d <= 0 ? "danger" : d <= 3 ? "warn" : "soft"}`}>
             {d <= 0 ? "오늘" : d <= 3 ? `D-${d}` : "여유"}
           </span>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => onUseLot(lot.id)}>
+            레시피
+          </button>
           {d <= 3 && (
-            <span
-              className="btn btn-ghost btn-sm"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDiscard(lot.id);
-              }}
-            >
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => onDiscard(lot.id)}>
               폐기
-            </span>
+            </button>
           )}
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -1126,7 +1494,7 @@ function FridgeScreen({
         <div>
           <div className="brand-mark">냉장고</div>
           <p className="lead" style={{ marginTop: 4 }}>
-            완벽한 재고가 아니라, 쓸 만한 추정이에요
+            탭해서 수량·기한·개봉일을 맞추세요
           </p>
         </div>
         <button className="btn btn-primary btn-sm" type="button" onClick={onInbound}>
@@ -1137,9 +1505,19 @@ function FridgeScreen({
       <div className="est-banner" style={{ marginTop: 14 }}>
         <div>
           <strong>추정 잔량</strong>
-          <div>조리·입고를 반영한 참고값이에요. 다르면 바로 조정하세요.</div>
+          <div>조리 차감은 추정, 샀어요·수동 보정은 확인됨으로 표시해요.</div>
         </div>
       </div>
+      {alertsCount > 0 && (
+        <button
+          className="btn btn-secondary btn-block"
+          type="button"
+          style={{ marginTop: 10 }}
+          onClick={onAlerts}
+        >
+          임박 알림 미리보기 ({alertsCount})
+        </button>
+      )}
 
       {soon.length > 0 && (
         <>
@@ -1159,21 +1537,21 @@ function ShopScreen({
   tips,
   checked,
   toggle,
-  onInbound,
+  onBuyChecked,
   onTips,
 }: {
   items: { id: string; name: string; need: number; have: number; unit: string }[];
   tips: { name: string; why: string; priority: string }[];
   checked: string[];
   toggle: (id: string) => void;
-  onInbound: () => void;
+  onBuyChecked: () => void;
   onTips: () => void;
 }) {
   return (
     <div className="screen">
       <div className="brand-mark">장보기</div>
       <p className="lead" style={{ marginTop: 4 }}>
-        이번 주 부족분만 모아봤어요
+        체크한 뒤 샀어요로 한 번에 입고해요
       </p>
       <button className="btn btn-secondary btn-block" type="button" style={{ marginTop: 10 }} onClick={onTips}>
         AI 식재료 추천 보기 ({tips.length})
@@ -1187,6 +1565,11 @@ function ShopScreen({
         {items.length === 0 && <p className="muted">부족 재료가 없어요.</p>}
         {items.map((item) => {
           const on = checked.includes(item.id);
+          const pack = packForIngredient(item.id, {
+            name: item.name,
+            need: item.need,
+            unit: item.unit,
+          });
           return (
             <button
               key={item.id}
@@ -1203,8 +1586,8 @@ function ShopScreen({
                   </strong>
                   <div className="muted">
                     {item.need}
-                    {item.unit} 부족 · 보유 {item.have}
-                    {item.unit}
+                    {item.unit} 부족 · 입고 시 {pack.qty}
+                    {pack.unit} · D+{pack.shelfDays}
                   </div>
                 </div>
               </div>
@@ -1213,8 +1596,13 @@ function ShopScreen({
         })}
       </div>
       {checked.length > 0 && (
-        <button className="btn btn-primary btn-block" type="button" style={{ marginTop: 12 }} onClick={onInbound}>
-          산 재료 냉장고에 넣기
+        <button
+          className="btn btn-primary btn-block"
+          type="button"
+          style={{ marginTop: 12 }}
+          onClick={onBuyChecked}
+        >
+          샀어요 · {checked.length}개 일괄 입고
         </button>
       )}
     </div>
@@ -1223,14 +1611,20 @@ function ShopScreen({
 
 function MyScreen({
   data,
+  alertsCount,
   onReset,
   onHorizon,
   setChild,
+  onToggleAlerts,
+  onOpenAlerts,
 }: {
   data: AppData;
+  alertsCount: number;
   onReset: () => void;
   onHorizon: (h: Horizon) => void;
   setChild: (c: ChildProfile) => void;
+  onToggleAlerts: () => void;
+  onOpenAlerts: () => void;
 }) {
   return (
     <div className="screen">
@@ -1247,6 +1641,9 @@ function MyScreen({
       </div>
       <div className="card" style={{ marginTop: 12 }}>
         <h2 className="h2">기본 식단 단위</h2>
+        <p className="muted" style={{ marginTop: 0 }}>
+          전환해도 이전 플랜은 보관했다가 복원해요.
+        </p>
         <div className="seg">
           <button
             type="button"
@@ -1263,6 +1660,25 @@ function MyScreen({
             한달
           </button>
         </div>
+      </div>
+      <div className="card" style={{ marginTop: 12 }}>
+        <h2 className="h2">임박 알림 (모의)</h2>
+        <label className="row gap-8">
+          <input
+            type="checkbox"
+            checked={data.mockAlertsEnabled !== false}
+            onChange={onToggleAlerts}
+          />
+          <span>D-3 / D-1 / 당일 미리보기 켜기</span>
+        </label>
+        <button
+          className="btn btn-secondary btn-block"
+          type="button"
+          style={{ marginTop: 10 }}
+          onClick={onOpenAlerts}
+        >
+          알림 목록 보기 ({alertsCount})
+        </button>
       </div>
       <div className="card" style={{ marginTop: 12 }}>
         <h2 className="h2">알레르기 빠른 편집</h2>
@@ -1334,7 +1750,18 @@ function MenuDetail({
           <h1 className="h1" style={{ fontFamily: "var(--font-brand)", fontSize: "2rem" }}>
             {recipe.name}
           </h1>
-          <p className="lead">{recipe.minutes}분 · {recipe.nutritionNote}</p>
+          <p className="lead">
+            {recipe.minutes}분 · {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.nutritionNote}
+          </p>
+          {recipe.allergyTags.length > 0 && (
+            <div className="row" style={{ gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+              {recipe.allergyTags.map((t) => (
+                <span key={t} className="chip warn">
+                  {t}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="card">
           <h2 className="h2">재료 · 정량</h2>
@@ -1363,7 +1790,7 @@ function MenuDetail({
           만들었어요
         </button>
         <button className="btn btn-secondary btn-block" type="button" onClick={onSwap}>
-          다른 메뉴로 교체
+          비슷한 · 더 쉬운 메뉴로 바꾸기
         </button>
       </div>
     </div>
