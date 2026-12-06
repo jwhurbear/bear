@@ -29,8 +29,13 @@ export function withParticle(word: string, kind: "로" | "와" | "이"): string 
   const last = word[word.length - 1];
   if (!last) return word;
   const code = last.charCodeAt(0);
-  const hasBatchim = code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 !== 0;
-  if (kind === "로") return hasBatchim && last !== "ㄹ" ? `${word}으로` : `${word}로`;
+  if (code < 0xac00 || code > 0xd7a3) {
+    return kind === "로" ? `${word}로` : kind === "와" ? `${word}와` : `${word}이`;
+  }
+  const jong = (code - 0xac00) % 28;
+  const hasBatchim = jong !== 0;
+  const rieulBatchim = jong === 8; // ㄹ → 로 (쌀로)
+  if (kind === "로") return hasBatchim && !rieulBatchim ? `${word}으로` : `${word}로`;
   if (kind === "와") return hasBatchim ? `${word}과` : `${word}와`;
   return hasBatchim ? `${word}이` : `${word}가`;
 }
