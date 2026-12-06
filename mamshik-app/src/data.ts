@@ -23,6 +23,7 @@ export const ALLERGY_OPTIONS = [
   "사과",
 ];
 
+/** Unsplash License — free to use; credit shown in UI. Photos cached under /recipes. */
 export const RECIPES: Recipe[] = [
   {
     id: "r1",
@@ -36,6 +37,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "spinach", name: "시금치", qty: 40, unit: "g" },
     ],
     nutritionNote: "단백질·철 보완 (추정)",
+    imageUrl: "/recipes/r1.jpg",
+    imageCredit: "Unsplash · eggs & toast",
+    imageLicense: "Unsplash",
   },
   {
     id: "r2",
@@ -48,6 +52,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "milk", name: "우유", qty: 120, unit: "ml" },
     ],
     nutritionNote: "칼슘·식이섬유 (추정)",
+    imageUrl: "/recipes/r2.jpg",
+    imageCredit: "Unsplash · healthy bowl",
+    imageLicense: "Unsplash",
   },
   {
     id: "r3",
@@ -61,6 +68,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "carrot", name: "당근", qty: 40, unit: "g" },
     ],
     nutritionNote: "단백질·비타민 C (추정)",
+    imageUrl: "/recipes/r3.jpg",
+    imageCredit: "Unsplash · grilled chicken",
+    imageLicense: "Unsplash",
   },
   {
     id: "r4",
@@ -74,6 +84,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "spinach", name: "시금치", qty: 50, unit: "g" },
     ],
     nutritionNote: "오메가3·비타민 D (추정)",
+    imageUrl: "/recipes/r4.jpg",
+    imageCredit: "Unsplash · salmon dish",
+    imageLicense: "Unsplash",
   },
   {
     id: "r5",
@@ -87,6 +100,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "onion", name: "양파", qty: 50, unit: "g" },
     ],
     nutritionNote: "칼슘·발효식품 (추정)",
+    imageUrl: "/recipes/r5.jpg",
+    imageCredit: "Unsplash · soup bowl",
+    imageLicense: "Unsplash",
   },
   {
     id: "r6",
@@ -99,6 +115,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "banana", name: "바나나", qty: 1, unit: "개" },
     ],
     nutritionNote: "칼슘·간편 간식 (추정)",
+    imageUrl: "/recipes/r6.jpg",
+    imageCredit: "Unsplash · yogurt",
+    imageLicense: "Unsplash",
   },
   {
     id: "r7",
@@ -111,6 +130,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "cheese", name: "치즈", qty: 20, unit: "g" },
     ],
     nutritionNote: "칼슘 보완 (추정)",
+    imageUrl: "/recipes/r7.jpg",
+    imageCredit: "Unsplash · apple",
+    imageLicense: "Unsplash",
   },
   {
     id: "r8",
@@ -124,6 +146,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "tofu", name: "두부", qty: 80, unit: "g" },
     ],
     nutritionNote: "요오드·칼슘 (추정)",
+    imageUrl: "/recipes/r8.jpg",
+    imageCredit: "Unsplash · warm bowl",
+    imageLicense: "Unsplash",
   },
   {
     id: "r9",
@@ -138,6 +163,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "banana", name: "바나나", qty: 0.5, unit: "개" },
     ],
     nutritionNote: "주말 여유 메뉴 (추정)",
+    imageUrl: "/recipes/r9.jpg",
+    imageCredit: "Unsplash · pancakes",
+    imageLicense: "Unsplash",
   },
   {
     id: "r10",
@@ -151,6 +179,9 @@ export const RECIPES: Recipe[] = [
       { ingredientId: "spinach", name: "시금치", qty: 20, unit: "g" },
     ],
     nutritionNote: "주말 점심용 (추정)",
+    imageUrl: "/recipes/r10.jpg",
+    imageCredit: "Unsplash · rice bowl",
+    imageLicense: "Unsplash",
   },
 ];
 

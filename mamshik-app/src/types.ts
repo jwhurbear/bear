@@ -27,6 +27,11 @@ export type Recipe = {
   steps: string[];
   ingredients: { ingredientId: string; name: string; qty: number; unit: string }[];
   nutritionNote: string;
+  /** Local or CDN image path */
+  imageUrl: string;
+  /** Attribution for license display */
+  imageCredit: string;
+  imageLicense: "Unsplash";
 };
 
 export type PlanDay = {

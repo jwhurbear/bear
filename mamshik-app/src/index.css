@@ -191,25 +191,40 @@ button {
   position: relative;
   overflow: hidden;
   border-radius: 28px;
-  padding: 22px 20px 20px;
+  padding: 0;
   color: #fffdf8;
-  background:
-    linear-gradient(155deg, rgba(35, 79, 58, 0.94), rgba(26, 23, 20, 0.92)),
-    radial-gradient(circle at 85% 15%, rgba(176, 137, 45, 0.35), transparent 40%);
-  min-height: 280px;
+  min-height: 320px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-end;
   animation: fade-up 0.5s 0.05s ease both;
+  background: #1a1714;
 }
 
-.hero-meal::after {
-  content: "";
+.hero-meal .hero-photo {
   position: absolute;
-  inset: auto -20% -30% 30%;
-  height: 70%;
-  background: radial-gradient(circle, rgba(255, 253, 248, 0.12), transparent 65%);
-  pointer-events: none;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.02);
+}
+
+.hero-meal .hero-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(26, 23, 20, 0.15) 0%,
+    rgba(26, 23, 20, 0.35) 40%,
+    rgba(26, 23, 20, 0.88) 100%
+  );
+}
+
+.hero-meal .hero-body {
+  position: relative;
+  z-index: 1;
+  padding: 22px 20px 20px;
 }
 
 .hero-meal .slot {
@@ -499,6 +514,7 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   width: 100%;
   padding: 12px 0;
   border-top: 1px solid var(--line);
@@ -508,6 +524,30 @@ button {
 .meal-row:first-of-type {
   border-top: none;
   padding-top: 0;
+}
+
+.thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(26, 23, 20, 0.06);
+}
+
+.detail-photo {
+  width: 100%;
+  height: 200px;
+  object-fit: cover;
+  border-radius: 22px;
+  display: block;
+  background: rgba(26, 23, 20, 0.06);
+}
+
+.credit {
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin-top: 6px;
 }
 
 .list-item {

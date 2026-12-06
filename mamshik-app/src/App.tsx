@@ -359,8 +359,13 @@ export default function App() {
                   style={{ textAlign: "left" }}
                   onClick={() => setStack({ type: "menu", recipeId: r.id, slot: "snack" })}
                 >
-                  <strong>{r.name}</strong>
-                  <div className="muted">{r.minutes}분 · 재료 충분</div>
+                  <div className="row gap-12">
+                    <img className="thumb" src={r.imageUrl} alt="" />
+                    <div>
+                      <strong>{r.name}</strong>
+                      <div className="muted">{r.minutes}분 · 재료 충분</div>
+                    </div>
+                  </div>
                 </button>
               ))}
               <h2 className="h2">거의 가능</h2>
@@ -728,20 +733,15 @@ function HomeScreen({
           style={{ width: "100%", textAlign: "left", marginTop: 14 }}
           onClick={() => onOpenMenu(hero.id, heroSlot)}
         >
-          <div>
+          <img className="hero-photo" src={hero.imageUrl} alt={hero.name} />
+          <div className="hero-shade" />
+          <div className="hero-body">
             <div className="slot">지금 {SLOT_LABEL[heroSlot]} · {formatDateLabel(todayPlan.date)}</div>
             <div className="title">{hero.name}</div>
             <div className="meta">{hero.minutes}분 · 재료 추정 충분</div>
-          </div>
-          <div
-            className="btn btn-on-dark btn-block"
-            style={{ position: "relative", zIndex: 1, marginTop: 18 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenMenu(hero.id, heroSlot);
-            }}
-          >
-            메뉴 보고 만들기
+            <div className="btn btn-on-dark btn-block" style={{ marginTop: 16 }}>
+              메뉴 보고 만들기
+            </div>
           </div>
         </button>
       )}
@@ -872,10 +872,10 @@ function PlanScreen({
               key={slot}
               className="meal-row"
               type="button"
-              style={{ width: "100%", textAlign: "left" }}
               onClick={() => onOpenMenu(rid, slot)}
             >
-              <div>
+              <img className="thumb" src={recipe.imageUrl} alt="" />
+              <div style={{ flex: 1 }}>
                 <div className="muted" style={{ fontSize: "0.78rem" }}>
                   {SLOT_LABEL[slot]}
                 </div>
@@ -1128,7 +1128,13 @@ function MenuDetail({
       </div>
       <div className="overlay-body stack gap-12">
         <div>
-          <div className="eyebrow">{SLOT_LABEL[slot]}</div>
+          <img className="detail-photo" src={recipe.imageUrl} alt={recipe.name} />
+          <p className="credit">
+            {recipe.imageCredit} · {recipe.imageLicense} License
+          </p>
+          <div className="eyebrow" style={{ marginTop: 12 }}>
+            {SLOT_LABEL[slot]}
+          </div>
           <h1 className="h1" style={{ fontFamily: "var(--font-brand)", fontSize: "2rem" }}>
             {recipe.name}
           </h1>
