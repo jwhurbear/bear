@@ -14,6 +14,7 @@ import {
   recommendIngredients,
   rebuildPlanFromStock,
   recipesUsingIngredient,
+  withParticle,
 } from "./recommend";
 import type {
   AppData,
@@ -565,7 +566,7 @@ export default function App() {
           if (!lot) return null;
           const uses = recipesUsingIngredient(lot.ingredientId);
           return (
-            <Overlay title={`${lot.name}으로 만들기`} onClose={() => setStack(null)}>
+            <Overlay title={`${withParticle(lot.name, "로")} 만들기`} onClose={() => setStack(null)}>
               <p className="lead">이 재료가 들어가는 레시피예요. 임박이면 우선 써보세요.</p>
               <div className="stack gap-8" style={{ marginTop: 12 }}>
                 {uses.length === 0 && <p className="muted">아직 매핑된 레시피가 없어요.</p>}

@@ -24,6 +24,17 @@ function blockedNames(child: ChildProfile) {
   return new Set([...child.allergies, ...child.picky]);
 }
 
+/** Rough Korean object/adverbial particle: 으로/로, 과/와, 이/가 */
+export function withParticle(word: string, kind: "로" | "와" | "이"): string {
+  const last = word[word.length - 1];
+  if (!last) return word;
+  const code = last.charCodeAt(0);
+  const hasBatchim = code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 !== 0;
+  if (kind === "로") return hasBatchim && last !== "ㄹ" ? `${word}으로` : `${word}로`;
+  if (kind === "와") return hasBatchim ? `${word}과` : `${word}와`;
+  return hasBatchim ? `${word}이` : `${word}가`;
+}
+
 /** Rule-based stand-in for AI ranking: expiry use → stock coverage → slot fit → allergy. */
 export function rankRecipes(
   inventory: InventoryLot[],
@@ -35,10 +46,8 @@ export function rankRecipes(
   const scored: ScoredRecipe[] = [];
 
   for (const recipe of RECIPES) {
+    if (preferredSlot && recipe.slot !== preferredSlot) continue;
     if (recipe.ingredients.some((i) => blocked.has(i.name))) continue;
-    if (preferredSlot && recipe.slot !== preferredSlot && preferredSlot !== "snack") {
-      // allow nearby slots lightly
-    }
 
     let covered = 0;
     let soonHits = 0;
@@ -68,7 +77,15 @@ export function rankRecipes(
     }
     if (preferredSlot && recipe.slot === preferredSlot) {
       score += 10;
-      reasons.push(`${preferredSlot === "snack" ? "간식" : "끼니"} 맞춤`);
+      reasons.push(
+        preferredSlot === "snack"
+          ? "간식 맞춤"
+          : preferredSlot === "breakfast"
+            ? "아침 맞춤"
+            : preferredSlot === "lunch"
+              ? "점심 맞춤"
+              : "저녁 맞춤",
+      );
     }
     if (recipe.minutes <= 15) {
       score += 6;
@@ -94,11 +111,12 @@ export function recommendIngredients(
 ): IngredientTip[] {
   const tips: IngredientTip[] = [];
   const soon = inventory.filter((l) => daysUntil(l.expiresAt) <= 3);
+  const ids = new Set(inventory.map((l) => l.ingredientId));
 
   for (const lot of soon.slice(0, 3)) {
     tips.push({
-      name: `${lot.name}와 어울리는 부재료`,
-      why: `${lot.name}이(가) 임박해요. 함께 쓰면 폐기 없이 한 끼가 완성돼요.`,
+      name: `${withParticle(lot.name, "와")} 어울리는 부재료`,
+      why: `${withParticle(lot.name, "이")} 임박해요. 함께 쓰면 폐기 없이 한 끼가 완성돼요.`,
       priority: "expiry",
     });
   }
@@ -111,22 +129,60 @@ export function recommendIngredients(
     });
   }
 
-  const hasDairy = inventory.some((l) => ["milk", "yogurt", "cheese"].includes(l.ingredientId));
+  const hasDairy = ["milk", "yogurt", "cheese"].some((id) => ids.has(id));
+  const hasLeafy = ["spinach", "broccoli"].some((id) => ids.has(id));
+  const hasProtein = ["chicken", "salmon", "tofu", "egg"].some((id) => ids.has(id));
+
   if (!hasDairy) {
     tips.push({
       name: "요거트 또는 우유",
       why: "초등 칼슘 부족이 흔해요. 간식·아침으로 보완 추천(추정).",
       priority: "nutrition",
     });
+  } else if (!hasLeafy) {
+    tips.push({
+      name: "시금치 또는 브로콜리",
+      why: "채소 섭취를 늘리기 좋아요. 볶음·계란말이·덮밥에 쓰기 쉽습니다(추정).",
+      priority: "nutrition",
+    });
+  } else if (!hasProtein) {
+    tips.push({
+      name: "두부 또는 닭가슴살",
+      why: "성장기 단백질 보완용으로 저녁 한 끼에 넣기 좋아요(추정).",
+      priority: "nutrition",
+    });
+  } else {
+    tips.push({
+      name: "과일(사과·바나나)",
+      why: "간식 슬롯에 넣으면 당 보충과 포만감에 도움이 돼요(추정).",
+      priority: "nutrition",
+    });
   }
 
-  // de-dupe by name
   const seen = new Set<string>();
   return tips.filter((t) => {
     if (seen.has(t.name)) return false;
     seen.add(t.name);
     return true;
   });
+}
+
+function pickDiverse(
+  pool: ScoredRecipe[],
+  cursor: number,
+  usedToday: Set<string>,
+  usedRecent: string[],
+): Recipe | undefined {
+  if (pool.length === 0) return undefined;
+  const n = pool.length;
+  for (let offset = 0; offset < n; offset++) {
+    const candidate = pool[(cursor + offset) % n]?.recipe;
+    if (!candidate) continue;
+    if (usedToday.has(candidate.id)) continue;
+    if (usedRecent.includes(candidate.id) && offset < n - 1) continue;
+    return candidate;
+  }
+  return pool[cursor % n]?.recipe;
 }
 
 /** Rebuild upcoming plan days preferring high-coverage recipes (simulated AI). */
@@ -143,12 +199,35 @@ export function rebuildPlanFromStock(
   let di = 0;
   let bi = 0;
   let si = 0;
+  const recentDinner: string[] = [];
+  const recentBreakfast: string[] = [];
+  const recentSnack: string[] = [];
 
   return current.map((day) => {
     if (day.date < fromDate) return day;
-    const dinner = dinnerPool[di++ % Math.max(dinnerPool.length, 1)]?.recipe;
-    const breakfast = breakfastPool[bi++ % Math.max(breakfastPool.length, 1)]?.recipe;
-    const snack = snackPool[si++ % Math.max(snackPool.length, 1)]?.recipe;
+    const usedToday = new Set<string>();
+
+    const breakfast = pickDiverse(breakfastPool, bi++, usedToday, recentBreakfast);
+    if (breakfast) {
+      usedToday.add(breakfast.id);
+      recentBreakfast.push(breakfast.id);
+      if (recentBreakfast.length > 3) recentBreakfast.shift();
+    }
+
+    const dinner = pickDiverse(dinnerPool, di++, usedToday, recentDinner);
+    if (dinner) {
+      usedToday.add(dinner.id);
+      recentDinner.push(dinner.id);
+      if (recentDinner.length > 3) recentDinner.shift();
+    }
+
+    const snack = pickDiverse(snackPool, si++, usedToday, recentSnack);
+    if (snack) {
+      usedToday.add(snack.id);
+      recentSnack.push(snack.id);
+      if (recentSnack.length > 3) recentSnack.shift();
+    }
+
     const weekend = [0, 6].includes(new Date(day.date + "T12:00:00").getDay());
     return {
       date: day.date,
