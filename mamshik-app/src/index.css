@@ -567,14 +567,14 @@ button {
   min-width: 0;
 }
 
-.seg {
-  flex-wrap: nowrap;
+.seg-3 {
+  grid-template-columns: repeat(3, 1fr);
 }
 
-.seg button {
+.seg-3 button {
   white-space: nowrap;
   font-size: 0.78rem;
-  padding-inline: 8px;
+  padding-inline: 6px;
 }
 
 .thumb {

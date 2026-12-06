@@ -538,7 +538,7 @@ export default function App() {
         {stack?.type === "swap" && (
           <Overlay title="메뉴 바꾸기" onClose={() => setStack(null)}>
             <p className="lead">비슷한 · 더 쉬운 · 전체 후보 중에서 골라요.</p>
-            <div className="seg" style={{ margin: "12px 0" }}>
+            <div className="seg seg-3" style={{ margin: "12px 0" }}>
               {(
                 [
                   ["any", "전체"],
