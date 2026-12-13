@@ -325,6 +325,25 @@ export function packForIngredient(
   );
 }
 
+/** 냉장고 빈 상태 · 자주 쓰는 재료 퀵칩 (와이어 v2) */
+export const FRIDGE_QUICK_SEEDS: {
+  ingredientId: string;
+  name: string;
+  qty: number;
+  unit: string;
+  shelfDays: number;
+  category: "veg" | "protein" | "other";
+}[] = [
+  { ingredientId: "onion", name: "양파", qty: 3, unit: "개", shelfDays: 14, category: "veg" },
+  { ingredientId: "carrot", name: "당근", qty: 2, unit: "개", shelfDays: 10, category: "veg" },
+  { ingredientId: "potato", name: "감자", qty: 3, unit: "개", shelfDays: 14, category: "veg" },
+  { ingredientId: "tofu", name: "두부", qty: 1, unit: "모", shelfDays: 5, category: "protein" },
+  { ingredientId: "chicken", name: "닭고기", qty: 500, unit: "g", shelfDays: 3, category: "protein" },
+  { ingredientId: "egg", name: "계란", qty: 10, unit: "개", shelfDays: 14, category: "protein" },
+  { ingredientId: "spinach", name: "시금치", qty: 200, unit: "g", shelfDays: 3, category: "veg" },
+  { ingredientId: "kimchi", name: "김치", qty: 500, unit: "g", shelfDays: 30, category: "other" },
+];
+
 function iso(offset: number) {
   const d = new Date();
   d.setHours(12, 0, 0, 0);

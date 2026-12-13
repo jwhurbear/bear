@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   ALLERGY_OPTIONS,
   DIFFICULTY_LABEL,
+  FRIDGE_QUICK_SEEDS,
   INITIAL_INVENTORY,
   SLOT_LABEL,
   buildMonthPlan,
@@ -20,6 +21,7 @@ import {
   regenerateDayKeepingLocks,
   swapAlternatives,
   withParticle,
+  type ScoredRecipe,
   type SwapMode,
 } from "./recommend";
 import type {
@@ -96,6 +98,8 @@ export default function App() {
   const [tab, setTab] = useState<TabId>("home");
   const [onStep, setOnStep] = useState(0);
   const [selectedDate, setSelectedDate] = useState(todayIso());
+  const [shopRange, setShopRange] = useState<"today" | "week" | "rest">("week");
+  const [shopTick, setShopTick] = useState(0);
   const [stack, setStack] = useState<
     | null
     | { type: "menu"; recipeId: string; slot: MealSlot; date?: string }
@@ -138,10 +142,13 @@ export default function App() {
 
   const shopping = useMemo(() => {
     const need = new Map<string, { name: string; qty: number; unit: string }>();
+    const today = todayIso();
     const range =
-      data.horizon === "weekly"
-        ? data.planDays.slice(0, 7)
-        : data.planDays.slice(0, 7); // default this-week tab aggregation
+      shopRange === "today"
+        ? data.planDays.filter((d) => d.date === today)
+        : shopRange === "week"
+          ? data.planDays.slice(0, 7)
+          : data.planDays;
     for (const day of range) {
       for (const rid of Object.values(day.meals)) {
         if (!rid) continue;
@@ -162,17 +169,27 @@ export default function App() {
     for (const lot of data.inventory) {
       stock.set(lot.ingredientId, (stock.get(lot.ingredientId) ?? 0) + lot.qty);
     }
-    const items: { id: string; name: string; need: number; have: number; unit: string }[] =
+    const items: { id: string; name: string; need: number; have: number; unit: string; category: string }[] =
       [];
     for (const [id, n] of need) {
       const have = stock.get(id) ?? 0;
       const deficit = Math.max(0, Math.ceil((n.qty - have) * 10) / 10);
       if (deficit > 0) {
-        items.push({ id, name: n.name, need: deficit, have, unit: n.unit });
+        const seed = FRIDGE_QUICK_SEEDS.find((s) => s.ingredientId === id);
+        const category =
+          seed?.category === "veg"
+            ? "채소"
+            : seed?.category === "protein"
+              ? "단백질"
+              : id.includes("milk") || id.includes("cheese") || id.includes("yogurt")
+                ? "유제품"
+                : "기타";
+        items.push({ id, name: n.name, need: deficit, have, unit: n.unit, category });
       }
     }
     return items;
-  }, [data]);
+    // shopTick forces refresh after「식단에서 다시 계산」
+  }, [data, shopRange, shopTick]);
 
   const snackable = useMemo(() => {
     const stock = new Map<string, number>();
@@ -404,9 +421,25 @@ export default function App() {
             data={data}
             todayPlan={todayPlan}
             expiring={expiring}
+            snackCount={snackable.ready.length}
+            almostSnackCount={snackable.almost.length}
             onOpenMenu={(recipeId, slot) => setStack({ type: "menu", recipeId, slot })}
+            onCook={(recipeId) => setCookRecipe(recipeById[recipeId])}
+            onSwap={(recipeId, slot) => {
+              setSwapMode("any");
+              setStack({
+                type: "swap",
+                date: todayPlan.date,
+                slot,
+                recipeId,
+              });
+            }}
             onSnacks={() => setStack({ type: "snacks" })}
             onExpiring={() => setStack({ type: "expiring" })}
+            onPlan={(date) => {
+              if (date) setSelectedDate(date);
+              setTab("plan");
+            }}
             onShop={() => setTab("shop")}
             onFridge={() => setTab("fridge")}
             onAi={() => setStack({ type: "ai" })}
@@ -418,6 +451,8 @@ export default function App() {
             selectedDate={selectedDate}
             setSelectedDate={setSelectedDate}
             selectedPlan={selectedPlan}
+            aiDinner={aiDinner}
+            aiSnack={aiSnack}
             onOpenMenu={(recipeId, slot) =>
               setStack({ type: "menu", recipeId, slot, date: selectedDate })
             }
@@ -435,6 +470,9 @@ export default function App() {
             }}
             onRegenerateDay={regenerateSelectedDay}
             onLeftoverRebuild={applyLeftoverRebuild}
+            onOpenAiToday={() => setStack({ type: "ai" })}
+            onApplyAiMeal={(recipeId, slot) => applySwap(selectedDate, slot, recipeId)}
+            onShop={() => setTab("shop")}
           />
         )}
         {tab === "fridge" && (
@@ -445,6 +483,19 @@ export default function App() {
             onAlerts={() => setStack({ type: "alerts" })}
             onEditLot={(lotId) => setStack({ type: "editLot", lotId })}
             onUseLot={(lotId) => setStack({ type: "useLot", lotId })}
+            onSeedQuick={(seed) => {
+              const lot: InventoryLot = {
+                id: `l${Date.now()}-${seed.ingredientId}`,
+                ingredientId: seed.ingredientId,
+                name: seed.name,
+                qty: seed.qty,
+                unit: seed.unit,
+                expiresAt: dateOffset(seed.shelfDays),
+                estimated: false,
+              };
+              persist({ ...data, inventory: [...data.inventory, lot] });
+              showToast(`${seed.name}을(를) 냉장고에 넣었어요`);
+            }}
             onDiscard={(id) => {
               persist({
                 ...data,
@@ -459,11 +510,18 @@ export default function App() {
             items={shopping}
             tips={ingredientTips}
             checked={data.shopChecked}
+            shopRange={shopRange}
+            setShopRange={setShopRange}
             toggle={(id) => {
               const set = new Set(data.shopChecked);
               if (set.has(id)) set.delete(id);
               else set.add(id);
               persist({ ...data, shopChecked: [...set] });
+            }}
+            onRecalc={() => {
+              persist({ ...data, shopChecked: [] });
+              setShopTick((t) => t + 1);
+              showToast("식단 − 재고로 다시 계산했어요");
             }}
             onBuyChecked={buyCheckedInbound}
             onTips={() => setStack({ type: "tips" })}
@@ -1178,9 +1236,14 @@ function HomeScreen({
   data,
   todayPlan,
   expiring,
+  snackCount,
+  almostSnackCount,
   onOpenMenu,
+  onCook,
+  onSwap,
   onSnacks,
   onExpiring,
+  onPlan,
   onShop,
   onFridge,
   onAi,
@@ -1188,85 +1251,187 @@ function HomeScreen({
   data: AppData;
   todayPlan: AppData["planDays"][0];
   expiring: InventoryLot[];
+  snackCount: number;
+  almostSnackCount: number;
   onOpenMenu: (id: string, slot: MealSlot) => void;
+  onCook: (id: string) => void;
+  onSwap: (id: string, slot: MealSlot) => void;
   onSnacks: () => void;
   onExpiring: () => void;
+  onPlan: (date?: string) => void;
   onShop: () => void;
   onFridge: () => void;
   onAi: () => void;
 }) {
-  const order: MealSlot[] = ["dinner", "breakfast", "lunch", "snack"];
-  const heroSlot =
-    order.find((slot) => {
-      if (slot === "lunch" && data.child.lunchAtSchool) return false;
-      return Boolean(todayPlan.meals[slot]);
-    }) ?? "dinner";
-  const heroId = todayPlan.meals[heroSlot];
-  const hero = heroId ? recipeById[heroId] : null;
-  const soon = expiring[0];
+  const dinnerId = todayPlan.meals.dinner;
+  const dinner = dinnerId ? recipeById[dinnerId] : null;
+  const breakfast = todayPlan.meals.breakfast
+    ? recipeById[todayPlan.meals.breakfast]
+    : null;
+  const snack = todayPlan.meals.snack ? recipeById[todayPlan.meals.snack] : null;
+  const isWeekend = (() => {
+    const day = new Date(todayPlan.date + "T12:00:00").getDay();
+    return day === 0 || day === 6;
+  })();
+  const lunchLabel =
+    data.child.lunchAtSchool && !isWeekend
+      ? "급식"
+      : todayPlan.meals.lunch
+        ? recipeById[todayPlan.meals.lunch]?.name
+        : null;
+  const today = todayIso();
 
   return (
     <div className="screen">
-      <div className="row between" style={{ marginBottom: 6 }}>
-        <div className="brand-mark">맘식</div>
-        <span className="chip soft">{data.horizon === "weekly" ? "주간" : "한달"}</span>
-      </div>
-      <p className="lead">
-        {data.child.nickname}에게, 지금 이 메뉴면 충분해요
+      <p className="home-date">
+        {formatDateLabel(todayPlan.date)} · {data.child.grade} {data.child.nickname}
+      </p>
+      <p className="lead" style={{ marginTop: 4 }}>
+        오늘 저녁만 정해져도 하루가 편해져요
       </p>
 
-      {hero && (
-        <button
-          type="button"
-          className="hero-meal"
-          style={{ width: "100%", textAlign: "left", marginTop: 14 }}
-          onClick={() => onOpenMenu(hero.id, heroSlot)}
-        >
-          <img className="hero-photo" src={hero.imageUrl} alt={hero.name} />
-          <div className="hero-shade" />
-          <div className="hero-body">
-            <div className="slot">지금 {SLOT_LABEL[heroSlot]} · {formatDateLabel(todayPlan.date)}</div>
-            <div className="title">{hero.name}</div>
-            <div className="meta">{hero.minutes}분 · 재료 추정 충분</div>
-            <div className="btn btn-on-dark btn-block" style={{ marginTop: 16 }}>
-              메뉴 보고 만들기
-            </div>
+      <div className="card hero-today" style={{ marginTop: 14 }}>
+        <div className="eyebrow">오늘 메뉴</div>
+        <div className="today-slots">
+          <div className="today-slot">
+            <span className="muted">아침</span>
+            <strong>{breakfast?.name ?? "—"}</strong>
           </div>
-        </button>
-      )}
+          <div className="today-slot">
+            <span className="muted">점심</span>
+            <strong>{lunchLabel ?? "—"}</strong>
+          </div>
+          <div className="today-slot focus">
+            <span className="muted">저녁</span>
+            <button
+              type="button"
+              className="today-dinner-btn"
+              onClick={() => dinnerId && onOpenMenu(dinnerId, "dinner")}
+            >
+              <strong>{dinner?.name ?? "비어 있음"}</strong>
+              {dinner && (
+                <span className="muted">
+                  {dinner.minutes}분 · {DIFFICULTY_LABEL[dinner.difficulty]}
+                </span>
+              )}
+            </button>
+          </div>
+          <div className="today-slot">
+            <span className="muted">간식</span>
+            <strong>{snack?.name ?? "비어 있음"}</strong>
+          </div>
+        </div>
+        {dinnerId && dinner && (
+          <div className="row" style={{ marginTop: 12, gap: 8 }}>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              style={{ flex: 1 }}
+              onClick={() => onSwap(dinnerId, "dinner")}
+            >
+              바꿀래요
+            </button>
+            <button
+              className="btn btn-primary"
+              type="button"
+              style={{ flex: 1 }}
+              onClick={() => onCook(dinnerId)}
+            >
+              만들었어요
+            </button>
+          </div>
+        )}
+      </div>
 
-      {soon && (
-        <button type="button" className="warn-line" style={{ width: "100%" }} onClick={onExpiring}>
-          <span>
-            {soon.name} · {daysUntil(soon.expiresAt) <= 0 ? "오늘까지" : `D-${daysUntil(soon.expiresAt)}`}
-            {expiring.length > 1 ? ` 외 ${expiring.length - 1}` : ""}
+      <div className="quick-tiles">
+        <button type="button" className="quick-tile" onClick={() => onPlan()}>
+          <span className="quick-ico" aria-hidden>
+            ☰
           </span>
-          <span>보기</span>
+          식단
         </button>
-      )}
-
-      <button
-        className="btn btn-primary btn-block"
-        type="button"
-        style={{ marginTop: 14 }}
-        onClick={onAi}
-      >
-        AI에게 오늘 뭐 해줘 물어보기
-      </button>
-
-      <div className="link-row">
-        <button className="link-pill" type="button" onClick={onSnacks}>
-          지금 간식
-        </button>
-        <button className="link-pill" type="button" onClick={onShop}>
+        <button type="button" className="quick-tile" onClick={onShop}>
+          <span className="quick-ico" aria-hidden>
+            🛒
+          </span>
           장보기
         </button>
-        <button className="link-pill" type="button" onClick={onFridge}>
+        <button type="button" className="quick-tile" onClick={onFridge}>
+          <span className="quick-ico" aria-hidden>
+            ❄
+          </span>
           냉장고
         </button>
+        <button type="button" className="quick-tile" onClick={onExpiring}>
+          <span className="quick-ico" aria-hidden>
+            !
+          </span>
+          임박
+          {expiring.length > 0 && <span className="chip warn">{expiring.length}</span>}
+        </button>
+      </div>
+
+      {expiring.length > 0 && (
+        <button type="button" className="warn-line" style={{ width: "100%" }} onClick={onExpiring}>
+          <span>
+            <span className="chip warn" style={{ marginRight: 6 }}>
+              임박
+            </span>
+            {expiring
+              .slice(0, 2)
+              .map((l) => `${l.name} D-${Math.max(0, daysUntil(l.expiresAt))}`)
+              .join(" · ")}
+          </span>
+          <span>이 재료로 →</span>
+        </button>
+      )}
+
+      <div className="card" style={{ marginTop: 12 }}>
+        <div className="row between">
+          <h2 className="h2" style={{ margin: 0 }}>
+            이번 주
+          </h2>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => onPlan()}>
+            식단 보기
+          </button>
+        </div>
+        <div className="week-strip" style={{ marginTop: 10 }}>
+          {data.planDays.slice(0, 7).map((d) => {
+            const dinnerName = d.meals.dinner
+              ? recipeById[d.meals.dinner]?.name
+              : null;
+            return (
+              <button
+                key={d.date}
+                type="button"
+                className={`week-day ${d.date === today ? "on" : ""}`}
+                onClick={() => onPlan(d.date)}
+              >
+                <span>{formatDateLabel(d.date).match(/\((.)\)/)?.[1] ?? ""}</span>
+                <strong>{Number(d.date.slice(8, 10))}</strong>
+                <em>{dinnerName ? dinnerName.slice(0, 3) : "+"}</em>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="card" style={{ marginTop: 12 }}>
+        <h2 className="h2">지금 해줄게 · 간식</h2>
+        <p className="muted" style={{ margin: "0 0 10px" }}>
+          재고로 가능한 간식 {snackCount} · 거의 가능 {almostSnackCount}
+        </p>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn btn-secondary" type="button" style={{ flex: 1 }} onClick={onSnacks}>
+            목록 보기
+          </button>
+          <button className="btn btn-primary" type="button" style={{ flex: 1 }} onClick={onAi}>
+            오늘 뭐 해줘
+          </button>
+        </div>
       </div>
       <p className="sample-note" style={{ marginTop: 16 }}>
-        샘플 프로토타입 · AI는 규칙 기반 추천(추정)
+        와이어 v2 · AI는 규칙 기반 추천(추정)
       </p>
     </div>
   );
@@ -1277,6 +1442,8 @@ function PlanScreen({
   selectedDate,
   setSelectedDate,
   selectedPlan,
+  aiDinner,
+  aiSnack,
   onOpenMenu,
   onSwapMeal,
   onToggleLock,
@@ -1284,11 +1451,16 @@ function PlanScreen({
   onRegenerate,
   onRegenerateDay,
   onLeftoverRebuild,
+  onOpenAiToday,
+  onApplyAiMeal,
+  onShop,
 }: {
   data: AppData;
   selectedDate: string;
   setSelectedDate: (d: string) => void;
   selectedPlan: AppData["planDays"][0];
+  aiDinner: ScoredRecipe[];
+  aiSnack: ScoredRecipe[];
   onOpenMenu: (id: string, slot: MealSlot) => void;
   onSwapMeal: (id: string, slot: MealSlot) => void;
   onToggleLock: (slot: MealSlot) => void;
@@ -1296,138 +1468,309 @@ function PlanScreen({
   onRegenerate: () => void;
   onRegenerateDay: () => void;
   onLeftoverRebuild: () => void;
+  onOpenAiToday: () => void;
+  onApplyAiMeal: (recipeId: string, slot: MealSlot) => void;
+  onShop: () => void;
 }) {
+  const [subTab, setSubTab] = useState<"plan" | "ai">("plan");
+  const [mealCount, setMealCount] = useState<"auto" | "1" | "2" | "3">("auto");
+  const [useLeftover, setUseLeftover] = useState(true);
+  const [accepted, setAccepted] = useState<string[]>([]);
+
   return (
     <div className="screen">
       <div className="row between">
-        <div>
-          <div className="brand-mark">식단</div>
-          <p className="lead" style={{ marginTop: 4 }}>
-            잠그고 · 바꾸고 · 다시 짜요
-          </p>
-        </div>
+        <div className="brand-mark">식단</div>
         <button className="btn btn-secondary btn-sm" type="button" onClick={onRegenerate}>
-          전체 다시
+          재생성
         </button>
       </div>
-      <button
-        className="btn btn-primary btn-block"
-        type="button"
-        style={{ marginTop: 12 }}
-        onClick={onLeftoverRebuild}
-      >
-        남은 재료로 남은 기간 다시 짜기
-      </button>
-      <button
-        className="btn btn-secondary btn-block"
-        type="button"
-        style={{ marginTop: 8 }}
-        onClick={onRegenerateDay}
-      >
-        이날만 · 잠긴 끼니 유지하고 재생성
-      </button>
 
-      <div className="seg" style={{ margin: "14px 0 12px" }}>
+      <div className="seg" style={{ margin: "12px 0 8px" }}>
         <button
           type="button"
           className={data.horizon === "weekly" ? "active" : ""}
           onClick={() => data.horizon !== "weekly" && onRequestSwitch("weekly")}
         >
-          주간 플랜
+          주간
         </button>
         <button
           type="button"
           className={data.horizon === "monthly" ? "active" : ""}
           onClick={() => data.horizon !== "monthly" && onRequestSwitch("monthly")}
         >
-          한달 플랜
+          한달
         </button>
       </div>
 
-      {data.horizon === "weekly" ? (
-        <div className="day-strip">
-          {data.planDays.slice(0, 7).map((d) => (
-            <button
-              key={d.date}
-              type="button"
-              className={`day-pill ${selectedDate === d.date ? "active" : ""}`}
-              onClick={() => setSelectedDate(d.date)}
-            >
-              {formatDateLabel(d.date).split("(")[0]}
-              <div style={{ fontWeight: 500, opacity: 0.85 }}>
-                {formatDateLabel(d.date).match(/\((.)\)/)?.[1]}
-              </div>
-            </button>
-          ))}
-        </div>
-      ) : (
-        <div className="month-grid" style={{ marginBottom: 12 }}>
-          {data.planDays.map((d) => {
-            const day = Number(d.date.slice(8, 10));
-            return (
-              <button
-                key={d.date}
-                type="button"
-                className={`month-cell ${selectedDate === d.date ? "active" : ""}`}
-                onClick={() => setSelectedDate(d.date)}
-              >
-                {day}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="card" style={{ marginTop: 12 }}>
-        <div className="row between">
-          <h2 className="h2" style={{ margin: 0 }}>
-            {formatDateLabel(selectedPlan.date)}
-          </h2>
-          <span className="sample-note">잠금 유지</span>
-        </div>
-        {(Object.entries(selectedPlan.meals) as [MealSlot, string][]).map(([slot, rid]) => {
-          const recipe = recipeById[rid];
-          if (!recipe) return null;
-          if (slot === "lunch" && data.child.lunchAtSchool) return null;
-          const locked = Boolean(selectedPlan.locked?.[slot]);
-          return (
-            <div key={slot} className="meal-row meal-row-edit">
-              <button
-                type="button"
-                className="meal-row-main"
-                onClick={() => onOpenMenu(rid, slot)}
-              >
-                <img className="thumb" src={recipe.imageUrl} alt="" />
-                <div style={{ flex: 1, textAlign: "left" }}>
-                  <div className="muted" style={{ fontSize: "0.78rem" }}>
-                    {SLOT_LABEL[slot]} · {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.minutes}분
-                    {recipe.allergyTags.some((t) => data.child.allergies.includes(t))
-                      ? " · 알레르기 주의"
-                      : ""}
-                  </div>
-                  <strong>{recipe.name}</strong>
-                </div>
-              </button>
-              <div className="meal-actions">
-                <button
-                  type="button"
-                  className={`chip ${locked ? "warn" : "soft"}`}
-                  onClick={() => onToggleLock(slot)}
-                >
-                  {locked ? "잠김" : "잠금"}
-                </button>
-                <button
-                  type="button"
-                  className="chip"
-                  onClick={() => onSwapMeal(rid, slot)}
-                >
-                  바꾸기
-                </button>
-              </div>
-            </div>
-          );
-        })}
+      <div className="subtabs" role="tablist" aria-label="식단 서브탭">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "plan"}
+          className={subTab === "plan" ? "on" : ""}
+          onClick={() => setSubTab("plan")}
+        >
+          식단
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "ai"}
+          className={subTab === "ai" ? "on" : ""}
+          onClick={() => setSubTab("ai")}
+        >
+          AI 추천
+        </button>
       </div>
+
+      {subTab === "plan" ? (
+        <>
+          <p className="muted" style={{ margin: "0 0 10px", fontSize: "0.85rem" }}>
+            {data.horizon === "weekly"
+              ? `${formatDateLabel(data.planDays[0]?.date ?? "")} — ${formatDateLabel(data.planDays[6]?.date ?? "")}`
+              : "한달 그리드 · 날짜를 눌러 편집"}
+          </p>
+
+          {data.horizon === "weekly" ? (
+            <div className="day-strip">
+              {data.planDays.slice(0, 7).map((d) => (
+                <button
+                  key={d.date}
+                  type="button"
+                  className={`day-pill ${selectedDate === d.date ? "active" : ""}`}
+                  onClick={() => setSelectedDate(d.date)}
+                >
+                  {formatDateLabel(d.date).split("(")[0]}
+                  <div style={{ fontWeight: 500, opacity: 0.85 }}>
+                    {formatDateLabel(d.date).match(/\((.)\)/)?.[1]}
+                  </div>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="month-grid" style={{ marginBottom: 12 }}>
+              {data.planDays.map((d) => {
+                const day = Number(d.date.slice(8, 10));
+                return (
+                  <button
+                    key={d.date}
+                    type="button"
+                    className={`month-cell ${selectedDate === d.date ? "active" : ""}`}
+                    onClick={() => setSelectedDate(d.date)}
+                  >
+                    {day}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="card" style={{ marginTop: 12 }}>
+            <div className="row between">
+              <h2 className="h2" style={{ margin: 0 }}>
+                {formatDateLabel(selectedPlan.date)}
+              </h2>
+              <span className="sample-note">잠금 유지</span>
+            </div>
+            {(Object.entries(selectedPlan.meals) as [MealSlot, string][]).map(([slot, rid]) => {
+              const recipe = recipeById[rid];
+              if (!recipe) return null;
+              if (slot === "lunch" && data.child.lunchAtSchool) {
+                const weekend = [0, 6].includes(
+                  new Date(selectedPlan.date + "T12:00:00").getDay(),
+                );
+                if (!weekend) return null;
+              }
+              const locked = Boolean(selectedPlan.locked?.[slot]);
+              return (
+                <div key={slot} className="meal-row meal-row-edit">
+                  <button
+                    type="button"
+                    className="meal-row-main"
+                    onClick={() => onOpenMenu(rid, slot)}
+                  >
+                    <img className="thumb" src={recipe.imageUrl} alt="" />
+                    <div style={{ flex: 1, textAlign: "left" }}>
+                      <div className="muted" style={{ fontSize: "0.78rem" }}>
+                        {SLOT_LABEL[slot]} · {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.minutes}
+                        분
+                        {recipe.allergyTags.some((t) => data.child.allergies.includes(t))
+                          ? " · 알레르기 주의"
+                          : ""}
+                      </div>
+                      <strong>{recipe.name}</strong>
+                    </div>
+                  </button>
+                  <div className="meal-actions">
+                    <button
+                      type="button"
+                      className={`chip ${locked ? "warn" : "soft"}`}
+                      onClick={() => onToggleLock(slot)}
+                    >
+                      {locked ? "잠김" : "잠금"}
+                    </button>
+                    <button type="button" className="chip" onClick={() => onSwapMeal(rid, slot)}>
+                      바꾸기
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {/* empty snack slot affordance */}
+            {!selectedPlan.meals.snack && (
+              <button
+                type="button"
+                className="meal-slot-add"
+                onClick={() => setSubTab("ai")}
+              >
+                <span>간식</span>
+                <span className="muted">+ 추가 / AI</span>
+              </button>
+            )}
+          </div>
+
+          <button
+            className="btn btn-secondary btn-block"
+            type="button"
+            style={{ marginTop: 12 }}
+            onClick={onRegenerateDay}
+          >
+            이날만 · 잠긴 끼니 유지하고 재생성
+          </button>
+          <button
+            className="btn btn-ghost btn-block"
+            type="button"
+            style={{ marginTop: 8 }}
+            onClick={onShop}
+          >
+            장보기 바로가기
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="card accent" style={{ marginTop: 4 }}>
+            <h2 className="h2">초등맘용 추천</h2>
+            <p className="muted" style={{ margin: 0 }}>
+              알레르기 제외 · 급식과 겹치지 않는 저녁 · 보유 재료 우선
+            </p>
+          </div>
+          <button
+            className="btn btn-primary btn-block"
+            type="button"
+            style={{ marginTop: 10 }}
+            onClick={onRegenerate}
+          >
+            주간 식단 추천
+          </button>
+          <button
+            className="btn btn-secondary btn-block"
+            type="button"
+            style={{ marginTop: 8 }}
+            onClick={onOpenAiToday}
+          >
+            오늘 뭐 해줘?
+          </button>
+
+          <div className="card" style={{ marginTop: 12 }}>
+            <h2 className="h2">하루 끼니</h2>
+            <div className="chips">
+              {(["auto", "1", "2", "3"] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={mealCount === n ? "on" : ""}
+                  onClick={() => setMealCount(n)}
+                >
+                  {n === "auto" ? "자동" : n}
+                </button>
+              ))}
+            </div>
+            <label className="check-line" style={{ marginTop: 10 }}>
+              <input
+                type="checkbox"
+                checked={useLeftover}
+                onChange={(e) => setUseLeftover(e.target.checked)}
+              />
+              남은 재료로 남은 기간 재구성
+            </label>
+            {useLeftover && (
+              <button
+                className="btn btn-secondary btn-block"
+                type="button"
+                style={{ marginTop: 8 }}
+                onClick={onLeftoverRebuild}
+              >
+                지금 재구성 적용
+              </button>
+            )}
+          </div>
+
+          <div className="card quiet" style={{ marginTop: 12 }}>
+            <h2 className="h2">미리보기 (수락 전)</h2>
+            <p className="muted" style={{ marginTop: 0 }}>저녁 후보 · 탭해서 선택 후 반영</p>
+            <div className="stack gap-8">
+              {aiDinner.slice(0, 3).map(({ recipe, reasons, coverage }) => {
+                const on = accepted.includes(recipe.id);
+                return (
+                  <button
+                    key={recipe.id}
+                    type="button"
+                    className={`list-item ${on ? "selected-row" : ""}`}
+                    style={{ width: "100%", textAlign: "left" }}
+                    onClick={() =>
+                      setAccepted((prev) =>
+                        prev.includes(recipe.id)
+                          ? prev.filter((id) => id !== recipe.id)
+                          : [...prev, recipe.id],
+                      )
+                    }
+                  >
+                    <div className="row gap-12">
+                      <span className={`check ${on ? "on" : ""}`}>{on ? "✓" : ""}</span>
+                      <div>
+                        <strong>{recipe.name}</strong>
+                        <div className="muted" style={{ fontSize: "0.8rem" }}>
+                          {reasons.join(" · ")} · 보유 {Math.round(coverage * 100)}%
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+              {aiSnack.slice(0, 1).map(({ recipe, reasons }) => (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  className="list-item"
+                  style={{ width: "100%", textAlign: "left" }}
+                  onClick={() => onApplyAiMeal(recipe.id, "snack")}
+                >
+                  <div>
+                    <strong>간식 · {recipe.name}</strong>
+                    <div className="muted" style={{ fontSize: "0.8rem" }}>
+                      {reasons.join(" · ")}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+            <button
+              className="btn btn-primary btn-block"
+              type="button"
+              style={{ marginTop: 12 }}
+              disabled={accepted.length === 0}
+              onClick={() => {
+                const first = accepted[0];
+                if (first) onApplyAiMeal(first, "dinner");
+                setAccepted([]);
+              }}
+            >
+              선택한 끼니만 반영
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -1439,6 +1782,7 @@ function FridgeScreen({
   onAlerts,
   onEditLot,
   onUseLot,
+  onSeedQuick,
   onDiscard,
 }: {
   inventory: InventoryLot[];
@@ -1447,14 +1791,29 @@ function FridgeScreen({
   onAlerts: () => void;
   onEditLot: (lotId: string) => void;
   onUseLot: (lotId: string) => void;
+  onSeedQuick: (seed: (typeof FRIDGE_QUICK_SEEDS)[number]) => void;
   onDiscard: (id: string) => void;
 }) {
-  const soon = inventory
-    .filter((l) => daysUntil(l.expiresAt) <= 3)
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "soon" | "veg" | "protein">("all");
+
+  const vegIds = new Set(
+    FRIDGE_QUICK_SEEDS.filter((s) => s.category === "veg").map((s) => s.ingredientId),
+  );
+  const proteinIds = new Set(
+    FRIDGE_QUICK_SEEDS.filter((s) => s.category === "protein").map((s) => s.ingredientId),
+  );
+
+  const filtered = inventory
+    .filter((l) => {
+      if (query && !l.name.includes(query)) return false;
+      const d = daysUntil(l.expiresAt);
+      if (filter === "soon") return d <= 3;
+      if (filter === "veg") return vegIds.has(l.ingredientId);
+      if (filter === "protein") return proteinIds.has(l.ingredientId);
+      return true;
+    })
     .sort((a, b) => daysUntil(a.expiresAt) - daysUntil(b.expiresAt));
-  const rest = inventory
-    .filter((l) => daysUntil(l.expiresAt) > 3)
-    .sort((a, b) => a.name.localeCompare(b.name, "ko"));
 
   const LotRow = ({ lot }: { lot: InventoryLot }) => {
     const d = daysUntil(lot.expiresAt);
@@ -1494,23 +1853,48 @@ function FridgeScreen({
   return (
     <div className="screen">
       <div className="row between">
-        <div>
-          <div className="brand-mark">냉장고</div>
-          <p className="lead" style={{ marginTop: 4 }}>
-            탭해서 수량·기한·개봉일을 맞추세요
-          </p>
-        </div>
+        <div className="brand-mark">냉장고</div>
         <button className="btn btn-primary btn-sm" type="button" onClick={onInbound}>
-          입고
+          + 입고
         </button>
       </div>
 
-      <div className="est-banner" style={{ marginTop: 14 }}>
+      <div className="est-banner" style={{ marginTop: 12 }}>
         <div>
-          <strong>추정 잔량</strong>
-          <div>조리 차감은 추정, 샀어요·수동 보정은 확인됨으로 표시해요.</div>
+          <strong>추정 잔량</strong>으로 보여 줘요. 다르면 눌러서 맞추세요.
         </div>
       </div>
+
+      <label className="field" style={{ marginTop: 12 }}>
+        <span className="sr-only">검색</span>
+        <input
+          type="search"
+          placeholder="재료 검색"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </label>
+
+      <div className="chips" style={{ marginTop: 10 }}>
+        {(
+          [
+            ["all", "전체"],
+            ["soon", "임박"],
+            ["veg", "채소"],
+            ["protein", "단백질"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={filter === id ? "on" : ""}
+            onClick={() => setFilter(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {alertsCount > 0 && (
         <button
           className="btn btn-secondary btn-block"
@@ -1522,15 +1906,45 @@ function FridgeScreen({
         </button>
       )}
 
-      {soon.length > 0 && (
+      {inventory.length === 0 ? (
+        <div className="card" style={{ marginTop: 14 }}>
+          <h2 className="h2">자주 쓰는 재료</h2>
+          <p className="muted">탭하면 바로 입고돼요 (빈 상태 시드)</p>
+          <div className="chips" style={{ marginTop: 8 }}>
+            {FRIDGE_QUICK_SEEDS.map((seed) => (
+              <button key={seed.ingredientId} type="button" onClick={() => onSeedQuick(seed)}>
+                {seed.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
         <>
-          <div className="section-label">빨리 써야 해요</div>
-          <div className="card">{soon.map((lot) => <LotRow key={lot.id} lot={lot} />)}</div>
+          <div className="section-label">재고 {filtered.length}</div>
+          <div className="card">
+            {filtered.length === 0 && <p className="muted">조건에 맞는 재료가 없어요.</p>}
+            {filtered.map((lot) => (
+              <LotRow key={lot.id} lot={lot} />
+            ))}
+          </div>
+          {inventory.length > 0 && inventory.length < 3 && (
+            <div className="card quiet" style={{ marginTop: 12 }}>
+              <h2 className="h2">자주 쓰는 재료</h2>
+              <div className="chips">
+                {FRIDGE_QUICK_SEEDS.filter(
+                  (s) => !inventory.some((l) => l.ingredientId === s.ingredientId),
+                )
+                  .slice(0, 5)
+                  .map((seed) => (
+                    <button key={seed.ingredientId} type="button" onClick={() => onSeedQuick(seed)}>
+                      {seed.name}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
         </>
       )}
-
-      <div className="section-label">여유 있는 재료</div>
-      <div className="card quiet">{rest.map((lot) => <LotRow key={lot.id} lot={lot} />)}</div>
     </div>
   );
 }
@@ -1539,74 +1953,130 @@ function ShopScreen({
   items,
   tips,
   checked,
+  shopRange,
+  setShopRange,
   toggle,
+  onRecalc,
   onBuyChecked,
   onTips,
 }: {
-  items: { id: string; name: string; need: number; have: number; unit: string }[];
+  items: {
+    id: string;
+    name: string;
+    need: number;
+    have: number;
+    unit: string;
+    category: string;
+  }[];
   tips: { name: string; why: string; priority: string }[];
   checked: string[];
+  shopRange: "today" | "week" | "rest";
+  setShopRange: (r: "today" | "week" | "rest") => void;
   toggle: (id: string) => void;
+  onRecalc: () => void;
   onBuyChecked: () => void;
   onTips: () => void;
 }) {
+  const groups = useMemo(() => {
+    const map = new Map<string, typeof items>();
+    for (const item of items) {
+      const list = map.get(item.category) ?? [];
+      list.push(item);
+      map.set(item.category, list);
+    }
+    return [...map.entries()];
+  }, [items]);
+
   return (
-    <div className="screen">
+    <div className="screen shop-screen">
       <div className="brand-mark">장보기</div>
       <p className="lead" style={{ marginTop: 4 }}>
-        체크한 뒤 샀어요로 한 번에 입고해요
+        식단 필요 − 재고(추정) · 샀어요면 냉장고로
       </p>
-      <button className="btn btn-secondary btn-block" type="button" style={{ marginTop: 10 }} onClick={onTips}>
-        AI 식재료 추천 보기 ({tips.length})
+
+      <div className="seg seg-3" style={{ margin: "12px 0" }}>
+        {(
+          [
+            ["today", "오늘"],
+            ["week", "이번 주"],
+            ["rest", "남은 기간"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={shopRange === id ? "active" : ""}
+            onClick={() => setShopRange(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <button className="btn btn-secondary btn-block" type="button" onClick={onRecalc}>
+        식단에서 다시 계산 (필요 − 재고)
       </button>
-      <div className="row" style={{ margin: "12px 0", gap: 8 }}>
-        <span className="chip active">이번 주</span>
-        <span className="chip">오늘</span>
-        <span className="chip">남은 기간</span>
-      </div>
-      <div className="card">
-        {items.length === 0 && <p className="muted">부족 재료가 없어요.</p>}
-        {items.map((item) => {
-          const on = checked.includes(item.id);
-          const pack = packForIngredient(item.id, {
-            name: item.name,
-            need: item.need,
-            unit: item.unit,
-          });
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className="list-item"
-              style={{ width: "100%", textAlign: "left", opacity: on ? 0.55 : 1 }}
-              onClick={() => toggle(item.id)}
-            >
-              <div className="row gap-12">
-                <span className={`check ${on ? "on" : ""}`}>{on ? "✓" : ""}</span>
-                <div>
-                  <strong style={{ textDecoration: on ? "line-through" : "none" }}>
-                    {item.name}
-                  </strong>
-                  <div className="muted">
-                    {item.need}
-                    {item.unit} 부족 · 입고 시 {pack.qty}
-                    {pack.unit} · D+{pack.shelfDays}
+      <button
+        className="btn btn-ghost btn-block"
+        type="button"
+        style={{ marginTop: 8 }}
+        onClick={onTips}
+      >
+        AI 식재료 추천 ({tips.length})
+      </button>
+
+      {items.length === 0 ? (
+        <div className="card" style={{ marginTop: 14 }}>
+          <p className="muted" style={{ margin: 0 }}>
+            부족 재료가 없어요. 식단을 바꾸면 다시 계산해 보세요.
+          </p>
+        </div>
+      ) : (
+        groups.map(([cat, rows]) => (
+          <div key={cat} className="card" style={{ marginTop: 12 }}>
+            <h2 className="h2">{cat}</h2>
+            {rows.map((item) => {
+              const on = checked.includes(item.id);
+              const pack = packForIngredient(item.id, {
+                name: item.name,
+                need: item.need,
+                unit: item.unit,
+              });
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="list-item dense"
+                  style={{ width: "100%", textAlign: "left", opacity: on ? 0.55 : 1 }}
+                  onClick={() => toggle(item.id)}
+                >
+                  <div className="row gap-12">
+                    <span className={`check ${on ? "on" : ""}`}>{on ? "✓" : ""}</span>
+                    <div style={{ flex: 1 }}>
+                      <strong style={{ textDecoration: on ? "line-through" : "none" }}>
+                        {item.name}
+                      </strong>
+                      <div className="muted">
+                        {item.need}
+                        {item.unit} 부족 · 입고 {pack.qty}
+                        {pack.unit}
+                      </div>
+                    </div>
+                    <span className="chip soft">부족</span>
                   </div>
-                </div>
-              </div>
-            </button>
-          );
-        })}
-      </div>
+                </button>
+              );
+            })}
+          </div>
+        ))
+      )}
+
       {checked.length > 0 && (
-        <button
-          className="btn btn-primary btn-block"
-          type="button"
-          style={{ marginTop: 12 }}
-          onClick={onBuyChecked}
-        >
-          샀어요 · {checked.length}개 일괄 입고
-        </button>
+        <div className="shop-sticky">
+          <button className="btn btn-primary btn-block" type="button" onClick={onBuyChecked}>
+            선택 항목 냉장고에 넣기 · {checked.length}
+          </button>
+        </div>
       )}
     </div>
   );
