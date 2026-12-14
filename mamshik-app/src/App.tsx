@@ -1,0 +1,1820 @@
+import { useMemo, useState, type ReactNode } from "react";
+import {
+  ALLERGY_OPTIONS,
+  DIFFICULTY_LABEL,
+  CAMERA_SAMPLE,
+  FRIDGE_QUICK_SEEDS,
+  GRADE_BY_LEVEL,
+  INITIAL_INVENTORY,
+  PRODUCT_OFFERS,
+  SCHOOL_LEVEL_LABEL,
+  SLOT_LABEL,
+  STORAGE_LABEL,
+  buildMonthPlan,
+  dateOffset,
+  daysUntil,
+  formatDateLabel,
+  offersForIngredient,
+  packForIngredient,
+  recipeById,
+  schoolLevelFromGrade,
+} from "./data";
+import { swapAlternatives, type SwapMode } from "./recommend";
+import type {
+  AppData,
+  ChildProfile,
+  InventoryLot,
+  MealSlot,
+  Recipe,
+  SchoolLevel,
+  StoragePlace,
+  TabId,
+} from "./types";
+
+const STORAGE_KEY = "mamshik-mvp-v3-doc";
+
+function normalizeData(raw: AppData): AppData {
+  const grade = raw.child?.grade ?? "초2";
+  return {
+    ...raw,
+    child: {
+      ...raw.child,
+      grade,
+      schoolLevel: raw.child?.schoolLevel ?? schoolLevelFromGrade(grade),
+      servings: raw.child?.servings ?? 4,
+      allergies: raw.child?.allergies ?? [],
+      picky: raw.child?.picky ?? [],
+    },
+    horizon: "monthly",
+    inventory: (raw.inventory ?? []).map((l) => ({
+      ...l,
+      estimated: l.estimated ?? true,
+      storagePlace: l.storagePlace ?? "fridge",
+    })),
+    planDays:
+      (raw.planDays?.length ?? 0) >= 28 ? raw.planDays : buildMonthPlan(),
+    shopChecked: raw.shopChecked ?? [],
+    savedPlans: raw.savedPlans ?? {},
+    mockAlertsEnabled: raw.mockAlertsEnabled ?? true,
+  };
+}
+
+function loadData(): AppData | null {
+  try {
+    const raw =
+      localStorage.getItem(STORAGE_KEY) ??
+      localStorage.getItem("mamshik-mvp-v2") ??
+      localStorage.getItem("mamshik-mvp-v1");
+    return raw ? normalizeData(JSON.parse(raw) as AppData) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveData(data: AppData) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+
+const defaultChild: ChildProfile = {
+  nickname: "민준",
+  grade: "초2",
+  schoolLevel: "elementary",
+  sex: "남",
+  lunchAtSchool: true,
+  allergies: [],
+  picky: ["브로콜리"],
+  servings: 3,
+};
+
+function todayIso() {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  return d.toISOString().slice(0, 10);
+}
+
+function stockMap(inventory: InventoryLot[]) {
+  const m = new Map<string, number>();
+  for (const lot of inventory) {
+    m.set(lot.ingredientId, (m.get(lot.ingredientId) ?? 0) + lot.qty);
+  }
+  return m;
+}
+
+function ingredientReady(
+  recipe: Recipe,
+  stock: Map<string, number>,
+): { ready: number; total: number; missing: string[] } {
+  const missing: string[] = [];
+  let ready = 0;
+  for (const ing of recipe.ingredients) {
+    if ((stock.get(ing.ingredientId) ?? 0) >= ing.qty * 0.5) ready += 1;
+    else missing.push(ing.name);
+  }
+  return { ready, total: recipe.ingredients.length, missing };
+}
+
+export default function App() {
+  const [data, setData] = useState<AppData>(
+    () =>
+      loadData() ?? {
+        onboarded: false,
+        child: defaultChild,
+        horizon: "monthly",
+        inventory: INITIAL_INVENTORY,
+        planDays: buildMonthPlan(),
+        shopChecked: [],
+        savedPlans: {},
+        mockAlertsEnabled: true,
+      },
+  );
+  const [tab, setTab] = useState<TabId>("today");
+  const [onStep, setOnStep] = useState(0);
+  const [selectedDate, setSelectedDate] = useState(todayIso());
+  const [stack, setStack] = useState<
+    | null
+    | { type: "menu"; recipeId: string; slot: MealSlot; date?: string }
+    | { type: "swap"; date: string; slot: MealSlot; recipeId: string }
+    | { type: "inbound" }
+    | { type: "camera" }
+    | { type: "editLot"; lotId: string }
+    | { type: "settings" }
+    | { type: "print" }
+  >(null);
+  const [swapMode, setSwapMode] = useState<SwapMode>("any");
+  const [cookRecipe, setCookRecipe] = useState<{
+    recipe: Recipe;
+    slot: MealSlot;
+  } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const persist = (next: AppData) => {
+    setData(next);
+    saveData(next);
+  };
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2200);
+  };
+
+  const todayPlan =
+    data.planDays.find((d) => d.date === todayIso()) ?? data.planDays[0];
+  const selectedPlan =
+    data.planDays.find((d) => d.date === selectedDate) ?? todayPlan;
+  const stock = useMemo(() => stockMap(data.inventory), [data.inventory]);
+
+  const shopping = useMemo(() => {
+    const need = new Map<string, { name: string; qty: number; unit: string }>();
+    for (const day of data.planDays.slice(0, 7)) {
+      for (const rid of Object.values(day.meals)) {
+        if (!rid) continue;
+        const recipe = recipeById[rid];
+        if (!recipe) continue;
+        for (const ing of recipe.ingredients) {
+          const prev = need.get(ing.ingredientId) ?? {
+            name: ing.name,
+            qty: 0,
+            unit: ing.unit,
+          };
+          prev.qty += ing.qty;
+          need.set(ing.ingredientId, prev);
+        }
+      }
+    }
+    const items: {
+      id: string;
+      name: string;
+      need: number;
+      have: number;
+      unit: string;
+    }[] = [];
+    for (const [id, n] of need) {
+      const have = stock.get(id) ?? 0;
+      const deficit = Math.max(0, Math.ceil((n.qty - have) * 10) / 10);
+      if (deficit > 0) {
+        items.push({ id, name: n.name, need: deficit, have, unit: n.unit });
+      }
+    }
+    return items;
+  }, [data.planDays, stock]);
+
+  const deductRecipe = (recipe: Recipe) => {
+    let inv = [...data.inventory];
+    for (const ing of recipe.ingredients) {
+      let left = ing.qty;
+      inv = inv.map((lot) => {
+        if (lot.ingredientId !== ing.ingredientId || left <= 0) return lot;
+        const use = Math.min(lot.qty, left);
+        left -= use;
+        return {
+          ...lot,
+          qty: Math.round((lot.qty - use) * 10) / 10,
+          estimated: true,
+        };
+      });
+    }
+    inv = inv.filter((l) => l.qty > 0);
+    persist({ ...data, inventory: inv });
+    setCookRecipe(null);
+    setStack(null);
+    showToast("조리 완료 · 재고를 차감했어요");
+  };
+
+  const applySwap = (date: string, slot: MealSlot, recipeId: string) => {
+    const planDays = data.planDays.map((d) =>
+      d.date === date ? { ...d, meals: { ...d.meals, [slot]: recipeId } } : d,
+    );
+    persist({ ...data, planDays });
+    setStack(null);
+    showToast(`${recipeById[recipeId]?.name ?? "메뉴"}(으)로 바꿨어요`);
+  };
+
+  const buyCheckedInbound = () => {
+    const now = Date.now();
+    const lots: InventoryLot[] = [];
+    for (const id of data.shopChecked) {
+      const item = shopping.find((s) => s.id === id);
+      if (!item) continue;
+      const pack = packForIngredient(id, {
+        name: item.name,
+        need: item.need,
+        unit: item.unit,
+      });
+      const offer = offersForIngredient(id)[0];
+      lots.push({
+        id: `l${now}-${id}`,
+        ingredientId: id,
+        name: pack.name,
+        qty: Math.max(pack.qty, item.need),
+        unit: pack.unit,
+        expiresAt: dateOffset(pack.shelfDays),
+        estimated: false,
+        storagePlace: "fridge",
+        brand: offer?.brand === "chungjungone" ? "청정원" : undefined,
+      });
+    }
+    if (lots.length === 0) {
+      showToast("체크한 재료가 없어요");
+      return;
+    }
+    persist({
+      ...data,
+      inventory: [...data.inventory, ...lots],
+      shopChecked: [],
+    });
+    setTab("fridge");
+    showToast(`${lots.length}개 구매분을 냉장고에 넣었어요`);
+  };
+
+  const updateLot = (lotId: string, patch: Partial<InventoryLot>) => {
+    const inventory = data.inventory
+      .map((l) => (l.id === lotId ? { ...l, ...patch } : l))
+      .filter((l) => l.qty > 0);
+    persist({ ...data, inventory });
+  };
+
+  const addCameraSample = () => {
+    const lot: InventoryLot = {
+      id: `l${Date.now()}`,
+      ingredientId: CAMERA_SAMPLE.ingredientId,
+      name: CAMERA_SAMPLE.name,
+      qty: CAMERA_SAMPLE.qty,
+      unit: CAMERA_SAMPLE.unit,
+      expiresAt: dateOffset(CAMERA_SAMPLE.shelfDays),
+      estimated: false,
+      storagePlace: CAMERA_SAMPLE.storagePlace,
+      brand: CAMERA_SAMPLE.brand,
+    };
+    persist({ ...data, inventory: [...data.inventory, lot] });
+    setStack(null);
+    setTab("fridge");
+    showToast("인식 결과 확인 후 재고에 등록했어요");
+  };
+
+  if (!data.onboarded) {
+    return (
+      <div className="app-shell">
+        <div className="phone">
+          <Onboarding
+            step={onStep}
+            setStep={setOnStep}
+            child={data.child}
+            setChild={(child) => persist({ ...data, child })}
+            onFinish={() => {
+              persist({
+                ...data,
+                onboarded: true,
+                horizon: "monthly",
+                planDays: buildMonthPlan(),
+              });
+              setTab("today");
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <div className="phone">
+        {tab === "today" && (
+          <TodayScreen
+            data={data}
+            todayPlan={todayPlan}
+            stock={stock}
+            shopNeedCount={shopping.length}
+            onOpenMenu={(recipeId, slot) =>
+              setStack({ type: "menu", recipeId, slot, date: todayPlan.date })
+            }
+            onCook={(recipe, slot) => setCookRecipe({ recipe, slot })}
+            onSettings={() => setStack({ type: "settings" })}
+            onShop={() => setTab("shop")}
+            onCamera={() => setStack({ type: "camera" })}
+            onFridge={() => setTab("fridge")}
+          />
+        )}
+        {tab === "plan" && (
+          <PlanScreen
+            data={data}
+            selectedDate={selectedDate}
+            setSelectedDate={setSelectedDate}
+            selectedPlan={selectedPlan}
+            onOpenMenu={(recipeId, slot) =>
+              setStack({ type: "menu", recipeId, slot, date: selectedDate })
+            }
+            onSwapMeal={(recipeId, slot) => {
+              setSwapMode("any");
+              setStack({ type: "swap", date: selectedDate, slot, recipeId });
+            }}
+            onRegenerate={() => {
+              persist({ ...data, planDays: buildMonthPlan() });
+              showToast("월간 식단을 다시 만들었어요");
+            }}
+            onPrint={() => setStack({ type: "print" })}
+            onSettings={() => setStack({ type: "settings" })}
+          />
+        )}
+        {tab === "shop" && (
+          <ShopScreen
+            items={shopping}
+            checked={data.shopChecked}
+            servings={data.child.servings ?? 4}
+            toggle={(id) => {
+              const set = new Set(data.shopChecked);
+              if (set.has(id)) set.delete(id);
+              else set.add(id);
+              persist({ ...data, shopChecked: [...set] });
+            }}
+            onBuyChecked={buyCheckedInbound}
+            onSettings={() => setStack({ type: "settings" })}
+          />
+        )}
+        {tab === "fridge" && (
+          <FridgeScreen
+            inventory={data.inventory}
+            onCamera={() => setStack({ type: "camera" })}
+            onInbound={() => setStack({ type: "inbound" })}
+            onEditLot={(lotId) => setStack({ type: "editLot", lotId })}
+            onSeedQuick={(seed) => {
+              const lot: InventoryLot = {
+                id: `l${Date.now()}-${seed.ingredientId}`,
+                ingredientId: seed.ingredientId,
+                name: seed.name,
+                qty: seed.qty,
+                unit: seed.unit,
+                expiresAt: dateOffset(seed.shelfDays),
+                estimated: false,
+                storagePlace: "fridge",
+              };
+              persist({ ...data, inventory: [...data.inventory, lot] });
+              showToast(`${seed.name}을(를) 등록했어요`);
+            }}
+            onDiscard={(id) => {
+              persist({
+                ...data,
+                inventory: data.inventory.filter((l) => l.id !== id),
+              });
+              showToast("폐기 처리했어요");
+            }}
+            onSettings={() => setStack({ type: "settings" })}
+          />
+        )}
+
+        <nav className="tabbar tabbar-4" aria-label="하단 탭">
+          {(
+            [
+              ["today", "오늘", "◉"],
+              ["plan", "식단", "▦"],
+              ["shop", "장보기", "▤"],
+              ["fridge", "냉장고", "▣"],
+            ] as const
+          ).map(([id, label, icon]) => (
+            <button
+              key={id}
+              className={tab === id ? "active" : ""}
+              onClick={() => setTab(id)}
+              type="button"
+            >
+              <span className="icon">{icon}</span>
+              {label}
+              {id === "shop" &&
+                shopping.filter((s) => !data.shopChecked.includes(s.id)).length >
+                  0 && (
+                  <span className="badge">
+                    {
+                      shopping.filter((s) => !data.shopChecked.includes(s.id))
+                        .length
+                    }
+                  </span>
+                )}
+              {id === "fridge" &&
+                data.inventory.filter((l) => daysUntil(l.expiresAt) <= 3).length >
+                  0 && (
+                  <span className="badge">
+                    {
+                      data.inventory.filter((l) => daysUntil(l.expiresAt) <= 3)
+                        .length
+                    }
+                  </span>
+                )}
+            </button>
+          ))}
+        </nav>
+
+        {stack?.type === "menu" && recipeById[stack.recipeId] && (
+          <MenuDetail
+            recipe={recipeById[stack.recipeId]}
+            slot={stack.slot}
+            stock={stock}
+            onClose={() => setStack(null)}
+            onCook={() =>
+              setCookRecipe({
+                recipe: recipeById[stack.recipeId],
+                slot: stack.slot,
+              })
+            }
+            onSwap={() => {
+              setSwapMode("any");
+              setStack({
+                type: "swap",
+                date: stack.date ?? selectedDate,
+                slot: stack.slot,
+                recipeId: stack.recipeId,
+              });
+            }}
+          />
+        )}
+
+        {stack?.type === "swap" && (
+          <Overlay title="메뉴 바꾸기" onClose={() => setStack(null)}>
+            <p className="lead">비슷한 · 더 쉬운 · 전체 후보</p>
+            <div className="seg seg-3" style={{ margin: "12px 0" }}>
+              {(
+                [
+                  ["any", "전체"],
+                  ["similar", "비슷"],
+                  ["easier", "더 쉬움"],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={swapMode === mode ? "active" : ""}
+                  onClick={() => setSwapMode(mode)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="stack gap-8">
+              {swapAlternatives(
+                stack.recipeId,
+                data.inventory,
+                data.child,
+                swapMode,
+              ).map(({ recipe, reasons, coverage }) => (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  className="card"
+                  style={{ textAlign: "left" }}
+                  onClick={() => applySwap(stack.date, stack.slot, recipe.id)}
+                >
+                  <strong>{recipe.name}</strong>
+                  <div className="muted" style={{ fontSize: "0.82rem" }}>
+                    {reasons.join(" · ")} · 보유 {Math.round(coverage * 100)}%
+                  </div>
+                </button>
+              ))}
+            </div>
+          </Overlay>
+        )}
+
+        {stack?.type === "camera" && (
+          <Overlay title="식재료 촬영 등록" onClose={() => setStack(null)}>
+            <p className="lead">구매한 상품을 등록하세요 · Vision 스텁</p>
+            <div className="card accent" style={{ marginTop: 12 }}>
+              <div className="eyebrow">인식 결과 확인</div>
+              <h2 className="h2" style={{ marginTop: 6 }}>
+                {CAMERA_SAMPLE.name}
+              </h2>
+              <div className="camera-fields">
+                <div>
+                  <span className="muted">상품명</span>
+                  <strong>{CAMERA_SAMPLE.name}</strong>
+                </div>
+                <div>
+                  <span className="muted">브랜드</span>
+                  <strong>{CAMERA_SAMPLE.brand}</strong>
+                </div>
+                <div>
+                  <span className="muted">용량</span>
+                  <strong>{CAMERA_SAMPLE.packLabel}</strong>
+                </div>
+                <div>
+                  <span className="muted">수량</span>
+                  <strong>
+                    {CAMERA_SAMPLE.qty}
+                    {CAMERA_SAMPLE.unit}
+                  </strong>
+                </div>
+                <div>
+                  <span className="muted">인식방법</span>
+                  <strong>{CAMERA_SAMPLE.recognizeMethod}</strong>
+                </div>
+                <div>
+                  <span className="muted">보관</span>
+                  <strong>{STORAGE_LABEL[CAMERA_SAMPLE.storagePlace]}</strong>
+                </div>
+              </div>
+            </div>
+            <button
+              className="btn btn-primary btn-block"
+              type="button"
+              style={{ marginTop: 12 }}
+              onClick={addCameraSample}
+            >
+              인식 결과 확인 후 재고 등록
+            </button>
+            <button
+              className="btn btn-ghost btn-block"
+              type="button"
+              style={{ marginTop: 8 }}
+              onClick={() => setStack({ type: "inbound" })}
+            >
+              직접 검색 등록
+            </button>
+          </Overlay>
+        )}
+
+        {stack?.type === "inbound" && (
+          <Overlay title="식재료 입고" onClose={() => setStack(null)}>
+            <p className="muted">검색/수동 등록 샘플</p>
+            <button
+              className="card accent"
+              type="button"
+              style={{ width: "100%", textAlign: "left", marginTop: 12 }}
+              onClick={addCameraSample}
+            >
+              <strong>청정원 맛김치 등록</strong>
+              <div className="muted">확인됨 · 냉장</div>
+            </button>
+          </Overlay>
+        )}
+
+        {stack?.type === "editLot" && (() => {
+          const lot = data.inventory.find((l) => l.id === stack.lotId);
+          if (!lot) return null;
+          return (
+            <Overlay title="재고 수정" onClose={() => setStack(null)}>
+              <div className="stack gap-12">
+                <div className="field">
+                  <label>품목</label>
+                  <input
+                    value={lot.name}
+                    onChange={(e) =>
+                      updateLot(lot.id, {
+                        name: e.target.value,
+                        estimated: false,
+                      })
+                    }
+                  />
+                </div>
+                <div className="row gap-8">
+                  <div className="field" style={{ flex: 1 }}>
+                    <label>수량</label>
+                    <input
+                      type="number"
+                      value={lot.qty}
+                      onChange={(e) =>
+                        updateLot(lot.id, {
+                          qty: Number(e.target.value),
+                          estimated: false,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="field" style={{ flex: 1 }}>
+                    <label>소비기한</label>
+                    <input
+                      type="date"
+                      value={lot.expiresAt}
+                      onChange={(e) =>
+                        updateLot(lot.id, {
+                          expiresAt: e.target.value,
+                          estimated: false,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label>보관 장소</label>
+                  <select
+                    value={lot.storagePlace ?? "fridge"}
+                    onChange={(e) =>
+                      updateLot(lot.id, {
+                        storagePlace: e.target.value as StoragePlace,
+                        estimated: false,
+                      })
+                    }
+                  >
+                    {(Object.keys(STORAGE_LABEL) as StoragePlace[]).map((k) => (
+                      <option key={k} value={k}>
+                        {STORAGE_LABEL[k]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  className="btn btn-primary btn-block"
+                  type="button"
+                  onClick={() => {
+                    setStack(null);
+                    showToast("재고를 확인됨으로 맞췄어요");
+                  }}
+                >
+                  저장
+                </button>
+              </div>
+            </Overlay>
+          );
+        })()}
+
+        {stack?.type === "settings" && (
+          <Overlay title="설정 · 가족" onClose={() => setStack(null)}>
+            <SettingsBody
+              data={data}
+              setChild={(child) => persist({ ...data, child })}
+              onReset={() => {
+                localStorage.removeItem(STORAGE_KEY);
+                localStorage.removeItem("mamshik-mvp-v2");
+                localStorage.removeItem("mamshik-mvp-v1");
+                window.location.reload();
+              }}
+            />
+          </Overlay>
+        )}
+
+        {stack?.type === "print" && (
+          <Overlay title="식단 PDF 출력" onClose={() => setStack(null)}>
+            <p className="lead">
+              A4 인쇄용 HTML 미리보기예요. 브라우저 인쇄로 PDF 저장하세요.
+            </p>
+            <div className="print-preview" id="mamshik-print-area">
+              <h2>맘식 월간 식단 · {data.child.nickname}</h2>
+              <p className="muted">
+                {SCHOOL_LEVEL_LABEL[data.child.schoolLevel]} {data.child.grade} ·{" "}
+                {data.child.lunchAtSchool ? "평일 급식" : "도시락"}
+              </p>
+              <table className="print-table">
+                <thead>
+                  <tr>
+                    <th>날짜</th>
+                    <th>아침</th>
+                    <th>점심</th>
+                    <th>저녁</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.planDays.slice(0, 14).map((d) => (
+                    <tr key={d.date}>
+                      <td>{formatDateLabel(d.date)}</td>
+                      <td>
+                        {d.meals.breakfast
+                          ? recipeById[d.meals.breakfast]?.name
+                          : "—"}
+                      </td>
+                      <td>
+                        {d.meals.lunch
+                          ? recipeById[d.meals.lunch]?.name
+                          : data.child.lunchAtSchool
+                            ? "급식"
+                            : "—"}
+                      </td>
+                      <td>
+                        {d.meals.dinner
+                          ? recipeById[d.meals.dinner]?.name
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <button
+              className="btn btn-primary btn-block"
+              type="button"
+              style={{ marginTop: 12 }}
+              onClick={() => {
+                window.print();
+                showToast("인쇄 대화상자를 열었어요");
+              }}
+            >
+              인쇄 / PDF 저장
+            </button>
+          </Overlay>
+        )}
+
+        {cookRecipe && (
+          <CookSheet
+            recipe={cookRecipe.recipe}
+            servings={data.child.servings ?? 4}
+            stock={stock}
+            onServings={(n) =>
+              persist({ ...data, child: { ...data.child, servings: n } })
+            }
+            onConfirm={() => deductRecipe(cookRecipe.recipe)}
+            onClose={() => setCookRecipe(null)}
+          />
+        )}
+
+        {toast && <div className="toast">{toast}</div>}
+      </div>
+    </div>
+  );
+}
+
+function ScreenHeader({
+  title,
+  onSettings,
+  right,
+}: {
+  title: string;
+  onSettings: () => void;
+  right?: ReactNode;
+}) {
+  return (
+    <div className="row between" style={{ marginBottom: 10 }}>
+      <div className="brand-mark">{title}</div>
+      <div className="row gap-8">
+        {right}
+        <button
+          className="btn btn-ghost btn-sm"
+          type="button"
+          onClick={onSettings}
+          aria-label="설정"
+        >
+          설정
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CookSheet({
+  recipe,
+  servings,
+  stock,
+  onServings,
+  onConfirm,
+  onClose,
+}: {
+  recipe: Recipe;
+  servings: number;
+  stock: Map<string, number>;
+  onServings: (n: number) => void;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const scale = servings / 3;
+  const prep = ingredientReady(
+    {
+      ...recipe,
+      ingredients: recipe.ingredients.map((i) => ({
+        ...i,
+        qty: Math.round(i.qty * scale * 10) / 10,
+      })),
+    },
+    stock,
+  );
+  const canCook = prep.missing.length === 0;
+
+  return (
+    <div className="sheet-backdrop">
+      <div className="sheet">
+        <div className="sheet-handle" />
+        <h2 className="h2">오늘 요리 · {recipe.name}</h2>
+        <p className="muted">식사 인원을 조절하면 사용량이 바뀌어요.</p>
+        <div className="row between" style={{ marginTop: 10 }}>
+          <strong>인원</strong>
+          <div className="row gap-8">
+            <button
+              className="btn btn-secondary btn-sm"
+              type="button"
+              onClick={() => onServings(Math.max(1, servings - 1))}
+            >
+              −
+            </button>
+            <span>{servings}인</span>
+            <button
+              className="btn btn-secondary btn-sm"
+              type="button"
+              onClick={() => onServings(servings + 1)}
+            >
+              +
+            </button>
+          </div>
+        </div>
+        <div
+          className={`card ${canCook ? "accent" : "quiet"}`}
+          style={{ marginTop: 12 }}
+        >
+          <strong>
+            {canCook
+              ? "보유 식재료로 조리 가능합니다"
+              : `부족: ${prep.missing.join(", ")}`}
+          </strong>
+        </div>
+        <div className="card quiet" style={{ marginTop: 10 }}>
+          {recipe.ingredients.map((ing) => {
+            const use = Math.round(ing.qty * scale * 10) / 10;
+            const have = stock.get(ing.ingredientId) ?? 0;
+            return (
+              <div key={ing.ingredientId} className="list-item dense">
+                <span>{ing.name}</span>
+                <span className="muted">
+                  −{use}
+                  {ing.unit} → 잔량 약 {Math.max(0, Math.round((have - use) * 10) / 10)}
+                  {ing.unit}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <button
+          className="btn btn-primary btn-block"
+          type="button"
+          style={{ marginTop: 12 }}
+          onClick={onConfirm}
+        >
+          조리 완료 · 재고 차감
+        </button>
+        <button className="btn btn-ghost btn-block" type="button" onClick={onClose}>
+          취소
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TodayScreen({
+  data,
+  todayPlan,
+  stock,
+  shopNeedCount,
+  onOpenMenu,
+  onCook,
+  onSettings,
+  onShop,
+  onCamera,
+  onFridge,
+}: {
+  data: AppData;
+  todayPlan: AppData["planDays"][0];
+  stock: Map<string, number>;
+  shopNeedCount: number;
+  onOpenMenu: (id: string, slot: MealSlot) => void;
+  onCook: (recipe: Recipe, slot: MealSlot) => void;
+  onSettings: () => void;
+  onShop: () => void;
+  onCamera: () => void;
+  onFridge: () => void;
+}) {
+  const dinnerId = todayPlan.meals.dinner;
+  const dinner = dinnerId ? recipeById[dinnerId] : null;
+  const sides = [
+    todayPlan.meals.breakfast
+      ? recipeById[todayPlan.meals.breakfast]?.name
+      : null,
+    todayPlan.meals.snack ? recipeById[todayPlan.meals.snack]?.name : null,
+    "밥",
+    "과일",
+  ].filter(Boolean) as string[];
+  const prep = dinner ? ingredientReady(dinner, stock) : null;
+  const servings = data.child.servings ?? 4;
+  const minutes = dinner?.minutes ?? 30;
+  const readyLabel =
+    prep && prep.missing.length === 0
+      ? "재료 준비 완료"
+      : prep
+        ? `재료 부족 ${prep.missing.slice(0, 2).join(", ")}`
+        : "메뉴 없음";
+
+  return (
+    <div className="screen">
+      <ScreenHeader title="식단플랜" onSettings={onSettings} />
+      <p className="home-date">우리 가족의 오늘 저녁</p>
+      <p className="slogan">
+        무엇을 먹을지 고민하지 마세요. 식단부터 장보기, 요리까지 준비해 드립니다.
+      </p>
+
+      <div className="card hero-today share-hero" style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className="hero-title-btn"
+          onClick={() => dinnerId && onOpenMenu(dinnerId, "dinner")}
+        >
+          <div className="eyebrow">오늘 저녁</div>
+          <h1 className="hero-today-title">
+            오늘은 {dinner?.name ?? "메뉴를 골라 주세요"}
+          </h1>
+        </button>
+        <p className="side-line">{sides.join(" · ")}</p>
+        <div className="meta-row">
+          <span className="chip soft">{minutes}분</span>
+          <span className="chip soft">{servings}인 가족</span>
+          <span className={`chip ${prep && prep.missing.length ? "warn" : "soft"}`}>
+            {readyLabel}
+          </span>
+        </div>
+        {dinner && (
+          <button
+            className="btn btn-primary btn-block"
+            type="button"
+            style={{ marginTop: 14 }}
+            onClick={() => onCook(dinner, "dinner")}
+          >
+            오늘 요리 시작하기
+          </button>
+        )}
+      </div>
+
+      <div className="summary-chips">
+        <button type="button" className="summary-chip" onClick={onShop}>
+          이번 주 구매 필요 <strong>{shopNeedCount}</strong>개
+        </button>
+        <button type="button" className="summary-chip" onClick={onFridge}>
+          보유 식재료 <strong>{data.inventory.length}</strong>개
+        </button>
+      </div>
+
+      <button type="button" className="camera-nudge" onClick={onCamera}>
+        <strong>식재료 촬영</strong>
+        <span className="muted">구매한 상품을 등록하세요</span>
+      </button>
+
+      <p className="sample-note" style={{ marginTop: 14 }}>
+        Doc v1.0 + ChatGPT 공유 카피 · 클릭 프로토타입
+      </p>
+    </div>
+  );
+}
+
+function PlanScreen({
+  data,
+  selectedDate,
+  setSelectedDate,
+  selectedPlan,
+  onOpenMenu,
+  onSwapMeal,
+  onRegenerate,
+  onPrint,
+  onSettings,
+}: {
+  data: AppData;
+  selectedDate: string;
+  setSelectedDate: (d: string) => void;
+  selectedPlan: AppData["planDays"][0];
+  onOpenMenu: (id: string, slot: MealSlot) => void;
+  onSwapMeal: (id: string, slot: MealSlot) => void;
+  onRegenerate: () => void;
+  onPrint: () => void;
+  onSettings: () => void;
+}) {
+  const anchor = data.planDays[0]?.date ?? todayIso();
+  const monthLabel = (() => {
+    const d = new Date(anchor + "T12:00:00");
+    return `${d.getFullYear()}년 ${d.getMonth() + 1}월`;
+  })();
+  const dinnerId = selectedPlan.meals.dinner;
+  const dinner = dinnerId ? recipeById[dinnerId] : null;
+  const detailDate = new Date(selectedPlan.date + "T12:00:00");
+  const detailLine = `${SCHOOL_LEVEL_LABEL[data.child.schoolLevel]}학생 · ${detailDate.getMonth() + 1}월 ${detailDate.getDate()}일 저녁`;
+
+  return (
+    <div className="screen">
+      <ScreenHeader title="식단" onSettings={onSettings} />
+      <div className="row between" style={{ alignItems: "flex-start" }}>
+        <div>
+          <h1 className="h1" style={{ margin: 0, fontSize: "1.35rem" }}>
+            우리 가족 식단표
+          </h1>
+          <p className="muted" style={{ margin: "4px 0 0" }}>
+            {monthLabel}
+          </p>
+        </div>
+        <button className="btn btn-secondary btn-sm" type="button" onClick={onPrint}>
+          PDF
+        </button>
+      </div>
+
+      <div className="chips" style={{ marginTop: 10 }}>
+        {(Object.keys(SCHOOL_LEVEL_LABEL) as SchoolLevel[]).map((k) => (
+          <span
+            key={k}
+            className={`chip ${data.child.schoolLevel === k ? "active" : "soft"}`}
+          >
+            {SCHOOL_LEVEL_LABEL[k]}
+          </span>
+        ))}
+      </div>
+
+      <button
+        className="btn btn-primary btn-block"
+        type="button"
+        style={{ marginTop: 12 }}
+        onClick={onRegenerate}
+      >
+        월간 식단 자동 생성
+      </button>
+
+      <div className="month-grid" style={{ marginTop: 14 }}>
+        {data.planDays.map((d) => {
+          const day = Number(d.date.slice(8, 10));
+          const name = d.meals.dinner
+            ? recipeById[d.meals.dinner]?.name
+            : "";
+          return (
+            <button
+              key={d.date}
+              type="button"
+              className={`month-cell month-cell-rich ${selectedDate === d.date ? "active" : ""}`}
+              onClick={() => setSelectedDate(d.date)}
+            >
+              <span>{day}</span>
+              <em>{name ? name.slice(0, 5) : "+"}</em>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="card" style={{ marginTop: 12 }}>
+        <p className="muted" style={{ margin: 0 }}>
+          {detailLine}
+        </p>
+        <h2 className="h2" style={{ marginTop: 6 }}>
+          {dinner?.name ?? "저녁 메뉴 없음"}
+        </h2>
+        {dinner && (
+          <>
+            <div className="row" style={{ gap: 8, marginTop: 10 }}>
+              <button
+                className="btn btn-secondary"
+                type="button"
+                style={{ flex: 1 }}
+                onClick={onPrint}
+              >
+                식단표 출력
+              </button>
+              <button
+                className="btn btn-primary"
+                type="button"
+                style={{ flex: 1 }}
+                onClick={() => onOpenMenu(dinner.id, "dinner")}
+              >
+                레시피 보기
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-block"
+              style={{ marginTop: 8 }}
+              onClick={() => onSwapMeal(dinner.id, "dinner")}
+            >
+              메뉴 변경
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ShopScreen({
+  items,
+  checked,
+  toggle,
+  onBuyChecked,
+  onSettings,
+  servings,
+}: {
+  items: {
+    id: string;
+    name: string;
+    need: number;
+    have: number;
+    unit: string;
+  }[];
+  checked: string[];
+  toggle: (id: string) => void;
+  onBuyChecked: () => void;
+  onSettings: () => void;
+  servings: number;
+}) {
+  const done = checked.filter((id) => items.some((i) => i.id === id)).length;
+  const total = items.length;
+
+  return (
+    <div className="screen shop-screen">
+      <ScreenHeader title="장보기" onSettings={onSettings} />
+      <h1 className="h1" style={{ margin: "0 0 4px", fontSize: "1.35rem" }}>
+        이번 주 장보기
+      </h1>
+      <p className="lead">
+        {servings}인 가족 · 보유 식재료는 목록에서 자동 제외
+      </p>
+
+      <div className="progress-buy card" style={{ marginTop: 12 }}>
+        <div className="row between">
+          <strong>
+            구매 완료 {done} / {total || 0}
+          </strong>
+          <span className="muted">
+            {total ? Math.round((done / total) * 100) : 0}%
+          </span>
+        </div>
+        <div className="progress-bar">
+          <span
+            style={{
+              width: `${total ? Math.round((done / total) * 100) : 0}%`,
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="section-label">구매 목록</div>
+      {items.length === 0 ? (
+        <div className="card">
+          <p className="muted" style={{ margin: 0 }}>
+            부족 재료가 없어요.
+          </p>
+        </div>
+      ) : (
+        <div className="card">
+          {items.map((item) => {
+            const on = checked.includes(item.id);
+            const pack = packForIngredient(item.id, {
+              name: item.name,
+              need: item.need,
+              unit: item.unit,
+            });
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="list-item dense"
+                style={{ width: "100%", textAlign: "left", opacity: on ? 0.55 : 1 }}
+                onClick={() => toggle(item.id)}
+              >
+                <div className="row gap-12">
+                  <span className={`check ${on ? "on" : ""}`}>{on ? "✓" : ""}</span>
+                  <div style={{ flex: 1 }}>
+                    <strong
+                      style={{ textDecoration: on ? "line-through" : "none" }}
+                    >
+                      {item.name}
+                    </strong>
+                    <div className="muted">
+                      {item.need}
+                      {item.unit} · 권장 {pack.qty}
+                      {pack.unit}
+                    </div>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="section-label">청정원 우선 추천</div>
+      <div className="stack gap-8">
+        {(items.length ? items.slice(0, 4) : [{ id: "chicken", name: "닭고기", need: 0, have: 0, unit: "g" }]).map(
+          (item) => {
+            const offers = offersForIngredient(item.id);
+            const offer =
+              offers[0] ??
+              PRODUCT_OFFERS.find((p) => p.brand === "chungjungone")!;
+            return (
+              <div key={item.id + offer.id} className="card product-card">
+                <div className="row between">
+                  <span className="chip soft">
+                    {offer.brand === "chungjungone" ? "1순위 추천" : "대안"}
+                  </span>
+                  <span className="muted">{offer.priceHint}</span>
+                </div>
+                <strong style={{ display: "block", marginTop: 8 }}>
+                  {offer.name}
+                </strong>
+                <p className="muted" style={{ margin: "6px 0 10px" }}>
+                  {offer.packLabel}
+                  {item.need
+                    ? ` · ${item.name} 부족 ${item.need}${item.unit}`
+                    : " · 레시피 연계"}
+                </p>
+                <a
+                  className="btn btn-secondary btn-block"
+                  href={offer.shopUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {offer.shopLabel}
+                </a>
+              </div>
+            );
+          },
+        )}
+      </div>
+
+      {checked.length > 0 && (
+        <div className="shop-sticky">
+          <button
+            className="btn btn-primary btn-block"
+            type="button"
+            onClick={onBuyChecked}
+          >
+            구매 체크 · {checked.length}개 냉장고 등록
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FridgeScreen({
+  inventory,
+  onCamera,
+  onInbound,
+  onEditLot,
+  onSeedQuick,
+  onDiscard,
+  onSettings,
+}: {
+  inventory: InventoryLot[];
+  onCamera: () => void;
+  onInbound: () => void;
+  onEditLot: (id: string) => void;
+  onSeedQuick: (seed: (typeof FRIDGE_QUICK_SEEDS)[number]) => void;
+  onDiscard: (id: string) => void;
+  onSettings: () => void;
+}) {
+  const [filter, setFilter] = useState<"all" | "soon">("all");
+  const rows = inventory
+    .filter((l) => (filter === "soon" ? daysUntil(l.expiresAt) <= 3 : true))
+    .sort((a, b) => daysUntil(a.expiresAt) - daysUntil(b.expiresAt));
+
+  return (
+    <div className="screen">
+      <ScreenHeader
+        title="냉장고"
+        onSettings={onSettings}
+        right={
+          <button className="btn btn-primary btn-sm" type="button" onClick={onCamera}>
+            카메라
+          </button>
+        }
+      />
+      <div className="est-banner">
+        <div>
+          <strong>보유량 · 소비기한 · 보관 장소</strong>를 맞춰 주세요. 카메라는
+          시뮬 확인 시트예요.
+        </div>
+      </div>
+      <div className="row" style={{ marginTop: 10, gap: 8 }}>
+        <button
+          className={`chip ${filter === "all" ? "active" : ""}`}
+          type="button"
+          onClick={() => setFilter("all")}
+        >
+          전체
+        </button>
+        <button
+          className={`chip ${filter === "soon" ? "active" : ""}`}
+          type="button"
+          onClick={() => setFilter("soon")}
+        >
+          임박
+        </button>
+        <button className="btn btn-ghost btn-sm" type="button" onClick={onInbound}>
+          + 수동
+        </button>
+      </div>
+
+      {inventory.length === 0 ? (
+        <div className="card" style={{ marginTop: 12 }}>
+          <h2 className="h2">자주 쓰는 재료</h2>
+          <div className="chips">
+            {FRIDGE_QUICK_SEEDS.map((seed) => (
+              <button
+                key={seed.ingredientId}
+                type="button"
+                onClick={() => onSeedQuick(seed)}
+              >
+                {seed.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="card" style={{ marginTop: 12 }}>
+          {rows.map((lot) => {
+            const d = daysUntil(lot.expiresAt);
+            return (
+              <div key={lot.id} className="list-item lot-row">
+                <button
+                  type="button"
+                  className="lot-main"
+                  onClick={() => onEditLot(lot.id)}
+                >
+                  <div>
+                    <strong>
+                      {lot.brand ? `${lot.brand} ` : ""}
+                      {lot.name}
+                    </strong>
+                    <div className="muted">
+                      {lot.estimated !== false ? "약 " : ""}
+                      {lot.qty}
+                      {lot.unit} · {STORAGE_LABEL[lot.storagePlace ?? "fridge"]}{" "}
+                      · {lot.expiresAt}
+                    </div>
+                  </div>
+                </button>
+                <div className="stack" style={{ alignItems: "flex-end", gap: 6 }}>
+                  <span
+                    className={`chip ${lot.estimated !== false ? "warn" : "soft"}`}
+                  >
+                    {lot.estimated !== false ? "추정" : "확인"}
+                  </span>
+                  <span
+                    className={`chip ${d <= 0 ? "danger" : d <= 3 ? "warn" : "soft"}`}
+                  >
+                    {d <= 0 ? "오늘" : d <= 3 ? `D-${d}` : "여유"}
+                  </span>
+                  {d <= 3 && (
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      type="button"
+                      onClick={() => onDiscard(lot.id)}
+                    >
+                      폐기
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SettingsBody({
+  data,
+  setChild,
+  onReset,
+}: {
+  data: AppData;
+  setChild: (c: ChildProfile) => void;
+  onReset: () => void;
+}) {
+  const level = data.child.schoolLevel;
+  return (
+    <div className="stack gap-12">
+      <div className="card hero-today">
+        <strong>
+          {data.child.nickname} · {SCHOOL_LEVEL_LABEL[level]} {data.child.grade}
+        </strong>
+        <p className="muted" style={{ marginBottom: 0 }}>
+          {data.child.lunchAtSchool ? "평일 급식" : "도시락"} · 알레르기{" "}
+          {data.child.allergies.length || "없음"} · 인분{" "}
+          {data.child.servings ?? 3}
+        </p>
+      </div>
+      <div className="field">
+        <label>학교 구분</label>
+        <div className="seg seg-3">
+          {(Object.keys(SCHOOL_LEVEL_LABEL) as SchoolLevel[]).map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={level === k ? "active" : ""}
+              onClick={() => {
+                const grades = GRADE_BY_LEVEL[k];
+                setChild({
+                  ...data.child,
+                  schoolLevel: k,
+                  grade: grades.includes(data.child.grade)
+                    ? data.child.grade
+                    : grades[0],
+                });
+              }}
+            >
+              {SCHOOL_LEVEL_LABEL[k]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label>학년</label>
+        <select
+          value={data.child.grade}
+          onChange={(e) =>
+            setChild({
+              ...data.child,
+              grade: e.target.value,
+              schoolLevel: schoolLevelFromGrade(e.target.value),
+            })
+          }
+        >
+          {GRADE_BY_LEVEL[level].map((g) => (
+            <option key={g}>{g}</option>
+          ))}
+        </select>
+      </div>
+      <label className="row gap-8">
+        <input
+          type="checkbox"
+          checked={data.child.lunchAtSchool}
+          onChange={(e) =>
+            setChild({ ...data.child, lunchAtSchool: e.target.checked })
+          }
+        />
+        <span>평일 점심 급식</span>
+      </label>
+      <div>
+        <div className="section-label" style={{ marginTop: 0 }}>
+          알레르기
+        </div>
+        <div className="chips">
+          {ALLERGY_OPTIONS.slice(0, 12).map((a) => {
+            const on = data.child.allergies.includes(a);
+            return (
+              <button
+                key={a}
+                type="button"
+                className={on ? "on" : ""}
+                onClick={() =>
+                  setChild({
+                    ...data.child,
+                    allergies: on
+                      ? data.child.allergies.filter((x) => x !== a)
+                      : [...data.child.allergies, a],
+                  })
+                }
+              >
+                {a}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <p className="muted" style={{ fontSize: "0.8rem" }}>
+        영양·면책: 추정 정보이며 의학적 진단이 아닙니다.
+      </p>
+      <button className="btn btn-secondary btn-block" type="button" onClick={onReset}>
+        샘플 데이터 초기화
+      </button>
+    </div>
+  );
+}
+
+function Onboarding({
+  step,
+  setStep,
+  child,
+  setChild,
+  onFinish,
+}: {
+  step: number;
+  setStep: (n: number) => void;
+  child: ChildProfile;
+  setChild: (c: ChildProfile) => void;
+  onFinish: () => void;
+}) {
+  const total = 5;
+  return (
+    <div className="screen no-tab">
+      <div className="progress">
+        {Array.from({ length: total }, (_, i) => (
+          <span key={i} className={i <= step ? "on" : ""} />
+        ))}
+      </div>
+      {step === 0 && (
+        <div className="stack gap-16">
+          <div className="onboard-hero">
+            <div className="eyebrow">DOC V1.0</div>
+            <h1 className="brand" style={{ color: "#fffdf8" }}>
+              맘식
+            </h1>
+            <p style={{ margin: "10px 0 0", opacity: 0.85 }}>
+              월간 식단 · 장보기 · 재고 · 조리를
+              <br />
+              하나로 연결해요.
+            </p>
+          </div>
+          <button
+            className="btn btn-primary btn-block"
+            type="button"
+            onClick={() => setStep(1)}
+          >
+            시작하기
+          </button>
+        </div>
+      )}
+      {step === 1 && (
+        <ConsentStep onContinue={() => setStep(2)} />
+      )}
+      {step === 2 && (
+        <div className="stack gap-16">
+          <div>
+            <div className="eyebrow">가족</div>
+            <h1 className="h1">자녀 구분</h1>
+            <p className="muted">초·중·고에 맞춰 식단 톤을 맞춰요.</p>
+          </div>
+          <div className="field">
+            <label>별명</label>
+            <input
+              value={child.nickname}
+              onChange={(e) => setChild({ ...child, nickname: e.target.value })}
+            />
+          </div>
+          <div className="seg seg-3">
+            {(Object.keys(SCHOOL_LEVEL_LABEL) as SchoolLevel[]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                className={child.schoolLevel === k ? "active" : ""}
+                onClick={() => {
+                  const grades = GRADE_BY_LEVEL[k];
+                  setChild({
+                    ...child,
+                    schoolLevel: k,
+                    grade: grades[0],
+                  });
+                }}
+              >
+                {SCHOOL_LEVEL_LABEL[k]}
+              </button>
+            ))}
+          </div>
+          <div className="field">
+            <label>학년</label>
+            <select
+              value={child.grade}
+              onChange={(e) =>
+                setChild({
+                  ...child,
+                  grade: e.target.value,
+                  schoolLevel: schoolLevelFromGrade(e.target.value),
+                })
+              }
+            >
+              {GRADE_BY_LEVEL[child.schoolLevel].map((g) => (
+                <option key={g}>{g}</option>
+              ))}
+            </select>
+          </div>
+          <label className="row gap-8">
+            <input
+              type="checkbox"
+              checked={child.lunchAtSchool}
+              onChange={(e) =>
+                setChild({ ...child, lunchAtSchool: e.target.checked })
+              }
+            />
+            <span>평일 점심은 학교급식</span>
+          </label>
+          <button
+            className="btn btn-primary btn-block"
+            type="button"
+            onClick={() => setStep(3)}
+          >
+            다음
+          </button>
+        </div>
+      )}
+      {step === 3 && (
+        <div className="stack gap-16">
+          <div>
+            <div className="eyebrow">알레르기</div>
+            <h1 className="h1">먹으면 안 되는 것</h1>
+          </div>
+          <div className="chips">
+            {ALLERGY_OPTIONS.map((a) => {
+              const on = child.allergies.includes(a);
+              return (
+                <button
+                  key={a}
+                  type="button"
+                  className={on ? "on" : ""}
+                  onClick={() =>
+                    setChild({
+                      ...child,
+                      allergies: on
+                        ? child.allergies.filter((x) => x !== a)
+                        : [...child.allergies, a],
+                    })
+                  }
+                >
+                  {a}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            className="btn btn-primary btn-block"
+            type="button"
+            onClick={() => setStep(4)}
+          >
+            다음
+          </button>
+        </div>
+      )}
+      {step === 4 && (
+        <div className="stack gap-16">
+          <div>
+            <div className="eyebrow">식단</div>
+            <h1 className="h1">월간 식단으로 시작</h1>
+            <p className="muted">
+              Doc v1 기준 · 달력에서 확인하고 주간 장보기로 이어져요.
+            </p>
+          </div>
+          <div className="card accent">
+            <strong>월간 자동 생성</strong>
+            <p className="muted" style={{ marginBottom: 0 }}>
+              {SCHOOL_LEVEL_LABEL[child.schoolLevel]} {child.grade} ·{" "}
+              {child.lunchAtSchool ? "평일 급식 반영" : "세 끼 중심"}
+            </p>
+          </div>
+          <button className="btn btn-primary btn-block" type="button" onClick={onFinish}>
+            식단 만들고 시작
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ConsentStep({ onContinue }: { onContinue: () => void }) {
+  const [a, setA] = useState(false);
+  const [b, setB] = useState(false);
+  const [c, setC] = useState(false);
+  const ok = a && b && c;
+  return (
+    <div className="stack gap-16">
+      <div>
+        <div className="eyebrow">동의</div>
+        <h1 className="h1">이용 전 확인</h1>
+      </div>
+      <div className="card">
+        <label className="row gap-8">
+          <input type="checkbox" checked={a} onChange={(e) => setA(e.target.checked)} />
+          <span>서비스 이용약관 동의</span>
+        </label>
+        <label className="row gap-8" style={{ marginTop: 10 }}>
+          <input type="checkbox" checked={b} onChange={(e) => setB(e.target.checked)} />
+          <span>민감정보(알레르기) 수집 동의</span>
+        </label>
+        <label className="row gap-8" style={{ marginTop: 10 }}>
+          <input type="checkbox" checked={c} onChange={(e) => setC(e.target.checked)} />
+          <span>영양 정보는 추정치임을 이해함</span>
+        </label>
+      </div>
+      <button
+        className="btn btn-primary btn-block"
+        type="button"
+        disabled={!ok}
+        onClick={onContinue}
+        style={{ opacity: ok ? 1 : 0.45 }}
+      >
+        동의하고 계속
+      </button>
+    </div>
+  );
+}
+
+function MenuDetail({
+  recipe,
+  slot,
+  stock,
+  onClose,
+  onCook,
+  onSwap,
+}: {
+  recipe: Recipe;
+  slot: MealSlot;
+  stock: Map<string, number>;
+  onClose: () => void;
+  onCook: () => void;
+  onSwap: () => void;
+}) {
+  const prep = ingredientReady(recipe, stock);
+  return (
+    <div className="overlay">
+      <div className="topbar">
+        <button className="btn btn-secondary btn-sm" type="button" onClick={onClose}>
+          닫기
+        </button>
+        <strong>{SLOT_LABEL[slot]}</strong>
+      </div>
+      <div className="overlay-body stack gap-12">
+        <div>
+          <img className="detail-photo" src={recipe.imageUrl} alt={recipe.name} />
+          <p className="credit">
+            {recipe.imageCredit} · {recipe.imageLicense}
+          </p>
+          <h1
+            className="h1"
+            style={{ fontFamily: "var(--font-brand)", fontSize: "2rem" }}
+          >
+            {recipe.name}
+          </h1>
+          <p className="lead">
+            {recipe.minutes}분 · {DIFFICULTY_LABEL[recipe.difficulty]} · 재료{" "}
+            {prep.ready}/{prep.total}
+          </p>
+        </div>
+        <div className="card">
+          <h2 className="h2">재료 · 준비 상태</h2>
+          {recipe.ingredients.map((i) => {
+            const have = stock.get(i.ingredientId) ?? 0;
+            const ok = have >= i.qty * 0.5;
+            return (
+              <div key={i.ingredientId} className="list-item">
+                <span>
+                  {i.name}{" "}
+                  <span className={`chip ${ok ? "soft" : "warn"}`}>
+                    {ok ? "준비됨" : "부족"}
+                  </span>
+                </span>
+                <span className="muted">
+                  {i.qty}
+                  {i.unit}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="card">
+          <h2 className="h2">조리</h2>
+          <ol className="muted">
+            {recipe.steps.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ol>
+        </div>
+        <button className="btn btn-primary btn-block" type="button" onClick={onCook}>
+          조리 완료 · 재고 차감
+        </button>
+        <button className="btn btn-secondary btn-block" type="button" onClick={onSwap}>
+          메뉴 변경
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Overlay({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="overlay">
+      <div className="topbar">
+        <button className="btn btn-secondary btn-sm" type="button" onClick={onClose}>
+          닫기
+        </button>
+        <strong>{title}</strong>
+      </div>
+      <div className="overlay-body">{children}</div>
+    </div>
+  );
+}
