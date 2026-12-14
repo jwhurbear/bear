@@ -1,9 +1,15 @@
 export type Horizon = "weekly" | "monthly";
-export type TabId = "home" | "plan" | "fridge" | "shop" | "my";
+/** Doc v1.0 — 하단 4탭 (마이/설정은 시트) */
+export type TabId = "today" | "plan" | "shop" | "fridge";
 
 export type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
 
 export type Difficulty = "easy" | "normal" | "hard";
+
+/** 초·중·고 구분 (Doc v1) */
+export type SchoolLevel = "elementary" | "middle" | "high";
+
+export type StoragePlace = "fridge" | "freezer" | "pantry" | "counter";
 
 export type Ingredient = {
   id: string;
@@ -19,10 +25,12 @@ export type InventoryLot = {
   qty: number;
   unit: string;
   expiresAt: string; // YYYY-MM-DD
-  /** 조리 차감·추정 기반이면 true. 수동 보정·샀어요 입고는 false */
+  /** 조리 차감·추정 기반이면 true. 샀어요·수동 보정·카메라 확인은 false */
   estimated?: boolean;
-  /** 개봉일 (있으면 개봉 후 관리) */
   openedAt?: string;
+  /** 보관 장소 (Doc v1) */
+  storagePlace?: StoragePlace;
+  brand?: string;
 };
 
 export type Recipe = {
@@ -31,32 +39,32 @@ export type Recipe = {
   slot: MealSlot;
   minutes: number;
   difficulty: Difficulty;
-  /** 알레르기 표시용 태그 (ALLERGY_OPTIONS 이름) */
   allergyTags: string[];
   steps: string[];
   ingredients: { ingredientId: string; name: string; qty: number; unit: string }[];
   nutritionNote: string;
-  /** Local or CDN image path */
   imageUrl: string;
-  /** Attribution for license display */
   imageCredit: string;
   imageLicense: "Unsplash";
 };
 
 export type PlanDay = {
   date: string;
-  meals: Partial<Record<MealSlot, string>>; // recipe ids
-  /** 잠긴 끼니는 재생성 시 유지 */
+  meals: Partial<Record<MealSlot, string>>;
   locked?: Partial<Record<MealSlot, boolean>>;
 };
 
 export type ChildProfile = {
   nickname: string;
+  /** 표시용 학년 문자열 (초2, 중1, 고2 …) */
   grade: string;
+  schoolLevel: SchoolLevel;
   sex: string;
   lunchAtSchool: boolean;
   allergies: string[];
   picky: string[];
+  /** 가족 인분 (레시피 스케일 stub) */
+  servings?: number;
 };
 
 export type AppData = {
@@ -66,9 +74,7 @@ export type AppData = {
   inventory: InventoryLot[];
   planDays: PlanDay[];
   shopChecked: string[];
-  /** 주간↔한달 전환 시 보관 */
   savedPlans?: Partial<Record<Horizon, PlanDay[]>>;
-  /** 로컬 모의 임박 알림 on/off */
   mockAlertsEnabled?: boolean;
 };
 
@@ -77,4 +83,16 @@ export type PackTemplate = {
   qty: number;
   unit: string;
   shelfDays: number;
+};
+
+/** 청정원 우선 상품 추천 (Doc v1) */
+export type ProductOffer = {
+  id: string;
+  ingredientId: string;
+  name: string;
+  brand: "chungjungone" | "other" | "fresh";
+  packLabel: string;
+  priceHint: string;
+  shopUrl: string;
+  shopLabel: string;
 };

@@ -1,4 +1,12 @@
-import type { InventoryLot, PackTemplate, PlanDay, Recipe } from "./types";
+import type {
+  InventoryLot,
+  PackTemplate,
+  PlanDay,
+  ProductOffer,
+  Recipe,
+  SchoolLevel,
+  StoragePlace,
+} from "./types";
 
 export const ALLERGY_OPTIONS = [
   "알류",
@@ -406,6 +414,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "개",
     expiresAt: iso(2),
     estimated: true,
+    storagePlace: "fridge",
   },
   {
     id: "l2",
@@ -416,6 +425,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     expiresAt: iso(1),
     estimated: true,
     openedAt: iso(-1),
+    storagePlace: "fridge",
   },
   {
     id: "l3",
@@ -425,6 +435,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "g",
     expiresAt: iso(5),
     estimated: true,
+    storagePlace: "fridge",
   },
   {
     id: "l4",
@@ -434,6 +445,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "g",
     expiresAt: iso(0),
     estimated: true,
+    storagePlace: "fridge",
   },
   {
     id: "l5",
@@ -443,6 +455,8 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "g",
     expiresAt: iso(3),
     estimated: true,
+    storagePlace: "freezer",
+    brand: "청정원",
   },
   {
     id: "l6",
@@ -452,6 +466,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "g",
     expiresAt: iso(4),
     estimated: true,
+    storagePlace: "fridge",
   },
   {
     id: "l7",
@@ -461,6 +476,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "g",
     expiresAt: iso(6),
     estimated: true,
+    storagePlace: "fridge",
   },
   {
     id: "l8",
@@ -470,6 +486,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "개",
     expiresAt: iso(2),
     estimated: true,
+    storagePlace: "counter",
   },
   {
     id: "l9",
@@ -479,6 +496,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "g",
     expiresAt: iso(90),
     estimated: false,
+    storagePlace: "pantry",
   },
   {
     id: "l10",
@@ -488,6 +506,7 @@ export const INITIAL_INVENTORY: InventoryLot[] = [
     unit: "g",
     expiresAt: iso(3),
     estimated: true,
+    storagePlace: "fridge",
   },
 ];
 
@@ -497,6 +516,147 @@ export const SLOT_LABEL: Record<string, string> = {
   dinner: "저녁",
   snack: "간식",
 };
+
+export const STORAGE_LABEL: Record<StoragePlace, string> = {
+  fridge: "냉장",
+  freezer: "냉동",
+  pantry: "실온/팬트리",
+  counter: "주방 선반",
+};
+
+export const SCHOOL_LEVEL_LABEL: Record<SchoolLevel, string> = {
+  elementary: "초등",
+  middle: "중등",
+  high: "고등",
+};
+
+export const GRADE_BY_LEVEL: Record<SchoolLevel, string[]> = {
+  elementary: ["초1", "초2", "초3", "초4", "초5", "초6"],
+  middle: ["중1", "중2", "중3"],
+  high: ["고1", "고2", "고3"],
+};
+
+export function schoolLevelFromGrade(grade: string): SchoolLevel {
+  if (grade.startsWith("중")) return "middle";
+  if (grade.startsWith("고")) return "high";
+  return "elementary";
+}
+
+/** 청정원 우선 → 타 브랜드 → 신선 (Doc v1 §3.5 · ChatGPT 공유 카피) */
+export const PRODUCT_OFFERS: ProductOffer[] = [
+  {
+    id: "p-bulgogi",
+    ingredientId: "chicken",
+    name: "청정원 소불고기양념",
+    brand: "chungjungone",
+    packLabel: "500G",
+    priceHint: "1순위 추천",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+  {
+    id: "p-doenjang",
+    ingredientId: "doenjang",
+    name: "청정원 순창 태양초 된장",
+    brand: "chungjungone",
+    packLabel: "500g",
+    priceHint: "1순위 추천",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+  {
+    id: "p-kimchi",
+    ingredientId: "kimchi",
+    name: "청정원 맛김치",
+    brand: "chungjungone",
+    packLabel: "1kg",
+    priceHint: "1순위 추천",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+  {
+    id: "p-chicken",
+    ingredientId: "chicken",
+    name: "청정원 닭가슴살 슬라이스",
+    brand: "chungjungone",
+    packLabel: "500g",
+    priceHint: "레시피 연계",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+  {
+    id: "p-tofu",
+    ingredientId: "tofu",
+    name: "청정원 찌개용 두부",
+    brand: "chungjungone",
+    packLabel: "300g",
+    priceHint: "레시피 연계",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+  {
+    id: "p-egg",
+    ingredientId: "egg",
+    name: "신선 계란",
+    brand: "fresh",
+    packLabel: "10구",
+    priceHint: "시세",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+  {
+    id: "p-spinach",
+    ingredientId: "spinach",
+    name: "시금치 단",
+    brand: "fresh",
+    packLabel: "200g",
+    priceHint: "시세",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+  {
+    id: "p-onion",
+    ingredientId: "onion",
+    name: "양파",
+    brand: "fresh",
+    packLabel: "3개입",
+    priceHint: "시세",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+  {
+    id: "p-broccoli",
+    ingredientId: "broccoli",
+    name: "브로콜리",
+    brand: "other",
+    packLabel: "1송이",
+    priceHint: "시세",
+    shopUrl: "https://www.chungjungone.com/",
+    shopLabel: "공식몰 바로가기",
+  },
+];
+
+/** 카메라 인식 시뮬 샘플 (공유본 필드) */
+export const CAMERA_SAMPLE = {
+  name: "청정원 소불고기양념",
+  brand: "청정원",
+  packLabel: "500G",
+  qty: 1,
+  unit: "병",
+  recognizeMethod: "포장지 OCR · 바코드",
+  storagePlace: "pantry" as StoragePlace,
+  ingredientId: "doenjang",
+  shelfDays: 180,
+};
+
+export function offersForIngredient(ingredientId: string): ProductOffer[] {
+  const hits = PRODUCT_OFFERS.filter((p) => p.ingredientId === ingredientId);
+  return hits.sort((a, b) => {
+    const rank = (x: ProductOffer["brand"]) =>
+      x === "chungjungone" ? 0 : x === "other" ? 1 : 2;
+    return rank(a.brand) - rank(b.brand);
+  });
+}
 
 export function daysUntil(date: string) {
   const today = new Date(iso(0) + "T12:00:00").getTime();

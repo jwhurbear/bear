@@ -354,6 +354,7 @@ export function explainSwap(fromId: string, toId: string, inventory: InventoryLo
   const ranked = rankRecipes(inventory, {
     nickname: "",
     grade: "",
+    schoolLevel: "elementary",
     sex: "",
     lunchAtSchool: true,
     allergies: [],
