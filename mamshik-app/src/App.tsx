@@ -22,6 +22,7 @@ import {
 } from "./data";
 import { downloadMonthlyPlanPdf } from "./planPdf";
 import { govImageSrc, loadGovMealRecipes, lookupMealRecipe } from "./govPlan";
+import { generateDefaultPlan } from "./mealPick";
 import {
   alignPlanToMeals,
   applyCook,
@@ -249,17 +250,22 @@ export default function App() {
           }),
         );
         if (needsGovPlan || current.planDays.length < 28) {
-          persist({
-            ...current,
-            planDays: generateMonthlyPlan(
-              current.child,
-              current.inventory,
-              todayIso(),
-              planned,
-            ),
-            cookedMeals: [],
-            shopChecked: [],
+          void generateDefaultPlan(
+            current.child,
+            current.inventory,
+            todayIso(),
+            planned,
+          ).then((planDays) => {
+            if (cancelled) return;
+            persist({
+              ...dataRef.current,
+              planDays,
+              cookedMeals: [],
+              shopChecked: [],
+            });
+            setGovReady(true);
           });
+          return;
         }
         setGovReady(true);
       })
@@ -402,20 +408,19 @@ export default function App() {
   const applyChild = (child: ChildProfile) => {
     if (familyPlanDriversChanged(data.child, child)) {
       const inventory = restoreAllCooks(data.inventory, data.cookedMeals);
-      persist({
-        ...data,
-        child,
-        inventory,
-        planDays: generateMonthlyPlan(
-          child,
-          inventory,
-          todayIso(),
-          plannedMeals,
-        ),
-        shopChecked: [],
-        cookedMeals: [],
-      });
-      showToast("가족 설정에 맞춰 월간 식단을 다시 만들었어요");
+      void generateDefaultPlan(child, inventory, todayIso(), plannedMeals).then(
+        (planDays) => {
+          persist({
+            ...dataRef.current,
+            child,
+            inventory,
+            planDays,
+            shopChecked: [],
+            cookedMeals: [],
+          });
+          showToast("가족 설정에 맞춰 월간 식단을 다시 만들었어요");
+        },
+      );
       return;
     }
     persist({ ...data, child });
@@ -439,20 +444,22 @@ export default function App() {
     const cookedMeals = prev.cookedMeals.filter(
       (cook) => cook.slot !== "snack" && nextMeals.includes(cook.slot as CoreMealSlot),
     );
-    persist({
-      ...prev,
+    void generateDefaultPlan(
+      prev.child,
       inventory,
-      cookedMeals,
-      plannedMeals: nextMeals,
-      planDays: generateMonthlyPlan(
-        prev.child,
+      todayIso(),
+      nextMeals,
+      prev.planDays,
+    ).then((planDays) => {
+      persist({
+        ...dataRef.current,
         inventory,
-        todayIso(),
-        nextMeals,
-        prev.planDays,
-      ),
+        cookedMeals,
+        plannedMeals: nextMeals,
+        planDays,
+      });
+      showToast(`${nextMeals.map((slot) => SLOT_LABEL[slot]).join(" · ")} 식단으로 맞췄어요`);
     });
-    showToast(`${nextMeals.map((slot) => SLOT_LABEL[slot]).join(" · ")} 식단으로 맞췄어요`);
   };
 
   const updateLot = (lotId: string, patch: Partial<InventoryLot>) => {
@@ -494,21 +501,23 @@ export default function App() {
             child={data.child}
             setChild={(child) => persist({ ...data, child })}
             onFinish={() => {
-              persist({
-                ...data,
-                onboarded: true,
-                horizon: "monthly",
-                planDays: generateMonthlyPlan(
-                  data.child,
-                  data.inventory,
-                  todayIso(),
-                  DEFAULT_PLANNED_MEALS,
-                ),
-                plannedMeals: [...DEFAULT_PLANNED_MEALS],
-                cookedMeals: [],
-                shopChecked: [],
+              void generateDefaultPlan(
+                data.child,
+                data.inventory,
+                todayIso(),
+                DEFAULT_PLANNED_MEALS,
+              ).then((planDays) => {
+                persist({
+                  ...dataRef.current,
+                  onboarded: true,
+                  horizon: "monthly",
+                  planDays,
+                  plannedMeals: [...DEFAULT_PLANNED_MEALS],
+                  cookedMeals: [],
+                  shopChecked: [],
+                });
+                setTab("today");
               });
-              setTab("today");
             }}
           />
         </div>
@@ -572,19 +581,21 @@ export default function App() {
             }}
             onRegenerate={() => {
               const inventory = restoreAllCooks(data.inventory, data.cookedMeals);
-              persist({
-                ...data,
+              void generateDefaultPlan(
+                data.child,
                 inventory,
-                planDays: generateMonthlyPlan(
-                  data.child,
+                todayIso(),
+                plannedMeals,
+              ).then((planDays) => {
+                persist({
+                  ...dataRef.current,
                   inventory,
-                  todayIso(),
-                  plannedMeals,
-                ),
-                shopChecked: [],
-                cookedMeals: [],
+                  planDays,
+                  shopChecked: [],
+                  cookedMeals: [],
+                });
+                showToast("월간 식단을 다시 만들었어요");
               });
-              showToast("월간 식단을 다시 만들었어요");
             }}
             onPrint={() => {
               void downloadMonthlyPlanPdf(data)
