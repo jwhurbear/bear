@@ -728,19 +728,6 @@ export const PRODUCT_OFFERS: ProductOffer[] = [
   },
 ];
 
-/** 카메라 인식 시뮬 샘플 (공유본 필드) */
-export const CAMERA_SAMPLE = {
-  name: "청정원 소불고기양념",
-  brand: "청정원",
-  packLabel: "500G",
-  qty: 1,
-  unit: "병",
-  recognizeMethod: "포장지 OCR · 바코드",
-  storagePlace: "pantry" as StoragePlace,
-  ingredientId: "doenjang",
-  shelfDays: 180,
-};
-
 export const INGREDIENT_ALLERGY: Record<string, string> = {
   egg: "알류",
   milk: "우유",

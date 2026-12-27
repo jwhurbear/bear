@@ -1121,6 +1121,36 @@ button {
   font-size: 0.88rem;
 }
 
+.camera-stage {
+  margin-top: 12px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #1a1714;
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+}
+
+.camera-stage video,
+.camera-stage img,
+.camera-preview {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: cover;
+  background: #1a1714;
+}
+
+.camera-preview {
+  border-radius: 16px;
+  margin-bottom: 10px;
+}
+
+.camera-help {
+  margin: 10px 0 0;
+  font-size: 0.82rem;
+}
+
 .progress-buy .progress-bar {
   margin-top: 10px;
   height: 8px;

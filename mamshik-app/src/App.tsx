@@ -1,9 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { CameraInbound } from "./CameraInbound";
 import {
   ALLERGY_OPTIONS,
   DEFAULT_CHILD,
   DIFFICULTY_LABEL,
-  CAMERA_SAMPLE,
   FRIDGE_QUICK_SEEDS,
   GRADE_BY_LEVEL,
   INITIAL_INVENTORY,
@@ -301,22 +301,11 @@ export default function App() {
     persist({ ...data, inventory });
   };
 
-  const addCameraSample = () => {
-    const lot: InventoryLot = {
-      id: `l${Date.now()}`,
-      ingredientId: CAMERA_SAMPLE.ingredientId,
-      name: CAMERA_SAMPLE.name,
-      qty: CAMERA_SAMPLE.qty,
-      unit: CAMERA_SAMPLE.unit,
-      expiresAt: dateOffset(CAMERA_SAMPLE.shelfDays),
-      estimated: false,
-      storagePlace: CAMERA_SAMPLE.storagePlace,
-      brand: CAMERA_SAMPLE.brand,
-    };
+  const saveInboundLot = (lot: InventoryLot) => {
     persist({ ...data, inventory: [...data.inventory, lot] });
     setStack(null);
     setTab("fridge");
-    showToast("인식 결과 확인 후 재고에 등록했어요");
+    showToast(`${lot.name}을(를) 냉장고에 넣었어요`);
   };
 
   if (!data.onboarded) {
@@ -586,75 +575,19 @@ export default function App() {
         )}
 
         {stack?.type === "camera" && (
-          <Overlay title="식재료 촬영 등록" onClose={() => setStack(null)}>
-            <p className="lead">구매한 상품을 등록하세요 · Vision 스텁</p>
-            <div className="card accent" style={{ marginTop: 12 }}>
-              <div className="eyebrow">인식 결과 확인</div>
-              <h2 className="h2" style={{ marginTop: 6 }}>
-                {CAMERA_SAMPLE.name}
-              </h2>
-              <div className="camera-fields">
-                <div>
-                  <span className="muted">상품명</span>
-                  <strong>{CAMERA_SAMPLE.name}</strong>
-                </div>
-                <div>
-                  <span className="muted">브랜드</span>
-                  <strong>{CAMERA_SAMPLE.brand}</strong>
-                </div>
-                <div>
-                  <span className="muted">용량</span>
-                  <strong>{CAMERA_SAMPLE.packLabel}</strong>
-                </div>
-                <div>
-                  <span className="muted">수량</span>
-                  <strong>
-                    {CAMERA_SAMPLE.qty}
-                    {CAMERA_SAMPLE.unit}
-                  </strong>
-                </div>
-                <div>
-                  <span className="muted">인식방법</span>
-                  <strong>{CAMERA_SAMPLE.recognizeMethod}</strong>
-                </div>
-                <div>
-                  <span className="muted">보관</span>
-                  <strong>{STORAGE_LABEL[CAMERA_SAMPLE.storagePlace]}</strong>
-                </div>
-              </div>
-            </div>
-            <button
-              className="btn btn-primary btn-block"
-              type="button"
-              style={{ marginTop: 12 }}
-              onClick={addCameraSample}
-            >
-              인식 결과 확인 후 재고 등록
-            </button>
-            <button
-              className="btn btn-ghost btn-block"
-              type="button"
-              style={{ marginTop: 8 }}
-              onClick={() => setStack({ type: "inbound" })}
-            >
-              직접 검색 등록
-            </button>
-          </Overlay>
+          <CameraInbound
+            mode="camera"
+            onClose={() => setStack(null)}
+            onSave={saveInboundLot}
+          />
         )}
 
         {stack?.type === "inbound" && (
-          <Overlay title="식재료 입고" onClose={() => setStack(null)}>
-            <p className="muted">검색/수동 등록 샘플</p>
-            <button
-              className="card accent"
-              type="button"
-              style={{ width: "100%", textAlign: "left", marginTop: 12 }}
-              onClick={addCameraSample}
-            >
-              <strong>청정원 맛김치 등록</strong>
-              <div className="muted">확인됨 · 냉장</div>
-            </button>
-          </Overlay>
+          <CameraInbound
+            mode="manual"
+            onClose={() => setStack(null)}
+            onSave={saveInboundLot}
+          />
         )}
 
         {stack?.type === "editLot" && (() => {
@@ -1435,8 +1368,8 @@ function FridgeScreen({
       />
       <div className="est-banner">
         <div>
-          <strong>보유량 · 소비기한 · 보관 장소</strong>를 맞춰 주세요. 카메라는
-          시뮬 확인 시트예요.
+          <strong>보유량 · 소비기한 · 보관 장소</strong>를 맞춰 주세요. 카메라로
+          찍거나 사진을 올린 뒤 확인 시트에서 저장합니다.
         </div>
       </div>
       <div className="row" style={{ marginTop: 10, gap: 8 }}>
@@ -1487,14 +1420,16 @@ function FridgeScreen({
                 >
                   <div>
                     <strong>
-                      {lot.brand ? `${lot.brand} ` : ""}
-                      {lot.name}
+                      {lot.brand && !lot.name.includes(lot.brand)
+                        ? `${lot.brand} ${lot.name}`
+                        : lot.name}
                     </strong>
                     <div className="muted">
                       {lot.estimated !== false ? "약 " : ""}
                       {lot.qty}
                       {lot.unit} · {STORAGE_LABEL[lot.storagePlace ?? "fridge"]}{" "}
                       · {lot.expiresAt}
+                      {lot.purchasedAt ? ` · 구매 ${lot.purchasedAt}` : ""}
                     </div>
                   </div>
                 </button>
