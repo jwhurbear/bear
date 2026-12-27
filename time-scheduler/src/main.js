@@ -1,0 +1,781 @@
+import "./styles.css";
+import {
+  WEEKDAYS,
+  WEEKDAYS_SHORT,
+  addDays,
+  formatItemRange,
+  minutesFromTime,
+  monthGrid,
+  monthLabel,
+  pad,
+  parseISODate,
+  sameDay,
+  startOfWeekMonday,
+  timeFromMinutes,
+  toISODate,
+  weekLabel,
+  weekdayIndex,
+} from "./dates.js";
+import { TYPES, typeInfo, uid } from "./seed.js";
+import { loadStore, saveStore } from "./store.js";
+
+const HOUR_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0];
+const DISPLAY_START = 60; // 01:00, matching the handwritten grid that starts at 1
+
+const state = {
+  store: loadStore(),
+  view: "plan",
+  cursor: new Date(),
+  mobileDay: weekdayIndex(new Date()),
+  editor: null,
+};
+
+const app = document.querySelector("#app");
+
+function persist() {
+  saveStore(state.store);
+}
+
+function mondayOfCursor() {
+  return startOfWeekMonday(state.cursor);
+}
+
+function weekDates() {
+  const monday = mondayOfCursor();
+  return WEEKDAYS.map((_, i) => addDays(monday, i));
+}
+
+function displayOffset(hhmm) {
+  let mins = minutesFromTime(hhmm === "24:00" ? "00:00" : hhmm);
+  if (hhmm === "24:00") mins = 24 * 60;
+  if (mins >= DISPLAY_START) return mins - DISPLAY_START;
+  return 24 * 60 - DISPLAY_START + mins;
+}
+
+function hourLabel(hour) {
+  if (hour === 0) return "12";
+  if (hour <= 12) return String(hour);
+  return String(hour - 12);
+}
+
+function itemsForDay(date) {
+  const iso = toISODate(date);
+  const weekday = weekdayIndex(date);
+  const blocks = state.store.blocks
+    .filter((b) => b.weekday === weekday)
+    .map((b) => ({ ...b, kind: "block", date: iso }));
+  const events = state.store.events
+    .filter((e) => e.date === iso)
+    .map((e) => ({ ...e, kind: "event", weekday }));
+  return [...blocks, ...events].sort((a, b) => minutesFromTime(a.start) - minutesFromTime(b.start));
+}
+
+function openEditor(partial) {
+  state.editor = {
+    mode: partial.id ? "edit" : "create",
+    kind: partial.kind || "block",
+    id: partial.id || null,
+    title: partial.title || "",
+    notes: partial.notes || "",
+    type: partial.type || (partial.kind === "event" ? "event" : "other"),
+    weekday: partial.weekday ?? weekdayIndex(state.cursor),
+    date: partial.date || toISODate(state.cursor),
+    start: partial.start || "09:00",
+    end: partial.end || "10:00",
+    endUnknown: Boolean(partial.endUnknown),
+    error: "",
+    confirmDelete: false,
+  };
+  render();
+  const title = document.querySelector("#field-title");
+  if (title) title.focus();
+}
+
+function closeEditor() {
+  state.editor = null;
+  render();
+}
+
+function saveEditor(form) {
+  const editor = state.editor;
+  if (!editor) return;
+  const title = form.title.value.trim();
+  const notes = form.notes.value.trim();
+  const type = form.type.value;
+  const start = form.start.value;
+  const end = form.end.value === "00:00" && start !== "00:00" ? "24:00" : form.end.value;
+  const kind = form.kind.value;
+  const weekday = Number(form.weekday.value);
+  const date = form.date.value;
+
+  if (!title) {
+    editor.error = "제목을 입력해 주세요.";
+    render();
+    return;
+  }
+  if (!start || !end) {
+    editor.error = "시작과 종료 시각을 입력해 주세요.";
+    render();
+    return;
+  }
+  const startMin = minutesFromTime(start);
+  const endMin = end === "24:00" ? 24 * 60 : minutesFromTime(end);
+  if (endMin <= startMin) {
+    editor.error = "종료 시각은 시작 시각보다 뒤여야 합니다.";
+    render();
+    return;
+  }
+
+  if (kind === "block") {
+    const endUnknown = Boolean(editor.endUnknown) && start === editor.start && end === editor.end;
+    const payload = { weekday, start, end: end === "24:00" ? "24:00" : end, title, notes, type, endUnknown };
+    if (editor.id && editor.kind === "block") {
+      state.store.blocks = state.store.blocks.map((b) => (b.id === editor.id ? { ...b, ...payload } : b));
+    } else {
+      if (editor.id && editor.kind === "event") {
+        state.store.events = state.store.events.filter((e) => e.id !== editor.id);
+      }
+      state.store.blocks.push({ id: uid("blk"), ...payload });
+    }
+  } else {
+    if (!date) {
+      editor.error = "날짜를 선택해 주세요.";
+      render();
+      return;
+    }
+    const payload = { date, start, end: end === "24:00" ? "24:00" : end, title, notes, type };
+    if (editor.id && editor.kind === "event") {
+      state.store.events = state.store.events.map((e) => (e.id === editor.id ? { ...e, ...payload } : e));
+    } else {
+      if (editor.id && editor.kind === "block") {
+        state.store.blocks = state.store.blocks.filter((b) => b.id !== editor.id);
+      }
+      state.store.events.push({ id: uid("evt"), ...payload });
+    }
+  }
+
+  persist();
+  state.editor = null;
+  if (kind === "event") state.cursor = parseISODate(date);
+  render();
+}
+
+function deleteCurrent() {
+  const editor = state.editor;
+  if (!editor?.id) return;
+  if (!editor.confirmDelete) {
+    editor.confirmDelete = true;
+    render();
+    return;
+  }
+  if (editor.kind === "block") {
+    state.store.blocks = state.store.blocks.filter((b) => b.id !== editor.id);
+  } else {
+    state.store.events = state.store.events.filter((e) => e.id !== editor.id);
+  }
+  persist();
+  state.editor = null;
+  render();
+}
+
+function shiftCursor(dir) {
+  if (state.view === "month") {
+    state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() + dir, 1);
+  } else {
+    state.cursor = addDays(mondayOfCursor(), dir * 7);
+  }
+  render();
+}
+
+function goToday() {
+  state.cursor = new Date();
+  state.mobileDay = weekdayIndex(state.cursor);
+  render();
+}
+
+function renderHourGutter() {
+  const gutter = document.createElement("div");
+  gutter.className = "gutter";
+  HOUR_ROWS.forEach((hour, index) => {
+    if (hour === 13) {
+      const divider = document.createElement("div");
+      divider.className = "noon-gap";
+      divider.textContent = "오후";
+      gutter.append(divider);
+    }
+    const cell = document.createElement("div");
+    cell.className = "hour-label";
+    cell.textContent = hourLabel(hour);
+    if (hour === 12 && index === 11) cell.classList.add("noon-hour");
+    gutter.append(cell);
+  });
+  return gutter;
+}
+
+function placeItem(item, hourPx) {
+  const startOff = displayOffset(item.start);
+  let endOff = displayOffset(item.end === "24:00" ? "24:00" : item.end);
+  if (endOff <= startOff) endOff = 24 * 60;
+  const top = (startOff / 60) * hourPx;
+  const height = Math.max(((endOff - startOff) / 60) * hourPx - 2, 18);
+  return { top, height };
+}
+
+function renderDayColumn(date, hourPx, compact) {
+  const col = document.createElement("div");
+  col.className = "day-col";
+  col.dataset.date = toISODate(date);
+  col.dataset.weekday = String(weekdayIndex(date));
+
+  HOUR_ROWS.forEach((hour) => {
+    if (hour === 13) {
+      const gap = document.createElement("div");
+      gap.className = "noon-gap in-col";
+      col.append(gap);
+    }
+    const slot = document.createElement("button");
+    slot.type = "button";
+    slot.className = "hour-slot";
+    slot.dataset.hour = String(hour);
+    const start = hour === 0 ? "00:00" : `${pad(hour)}:00`;
+    slot.setAttribute("aria-label", `${WEEKDAYS[weekdayIndex(date)]} ${start}에 추가`);
+    slot.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const endHour = hour === 23 ? "24:00" : hour === 0 ? "01:00" : `${pad(hour + 1)}:00`;
+      openEditor({
+        kind: state.view === "plan" ? "block" : "event",
+        weekday: weekdayIndex(date),
+        date: toISODate(date),
+        start: start === "24:00" ? "00:00" : start,
+        end: endHour === "24:00" ? "00:00" : endHour,
+        type: state.view === "plan" ? "other" : "event",
+      });
+    });
+    col.append(slot);
+  });
+
+  const layer = document.createElement("div");
+  layer.className = "item-layer";
+  itemsForDay(date).forEach((item) => {
+    const info = typeInfo(item.type);
+    const { top, height } = placeItem(item, hourPx);
+    const noonShift = displayOffset(item.start) >= 12 * 60 ? 22 : 0;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `time-item ${item.kind}`;
+    btn.dataset.id = item.id;
+    btn.dataset.kind = item.kind;
+    btn.style.top = `${top + noonShift}px`;
+    btn.style.height = `${height}px`;
+    btn.style.background = info.bg;
+    btn.style.borderColor = info.color;
+    btn.style.color = info.color;
+    const title = document.createElement("strong");
+    title.textContent = item.title;
+    const meta = document.createElement("span");
+    meta.textContent = formatItemRange(item);
+    btn.append(title, meta);
+    if (item.kind === "event") {
+      const tag = document.createElement("em");
+      tag.textContent = "일정";
+      btn.append(tag);
+    }
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openEditor(item);
+    });
+    layer.append(btn);
+  });
+  col.append(layer);
+  return col;
+}
+
+function renderWeekBoard(kind) {
+  const hourPx = window.matchMedia("(max-width: 800px)").matches ? 36 : 44;
+  const board = document.createElement("div");
+  board.className = `week-board ${kind}`;
+  board.style.setProperty("--hour", `${hourPx}px`);
+
+  const head = document.createElement("div");
+  head.className = "week-head";
+  const corner = document.createElement("div");
+  corner.className = "corner";
+  head.append(corner);
+  weekDates().forEach((date, i) => {
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = "day-head";
+    if (sameDay(date, new Date())) cell.classList.add("today");
+    if (i >= 5) cell.classList.add("weekend");
+    cell.innerHTML = "";
+    const name = document.createElement("span");
+    name.textContent = WEEKDAYS[i];
+    const num = document.createElement("strong");
+    num.textContent = `${date.getMonth() + 1}/${date.getDate()}`;
+    cell.append(name, num);
+    cell.addEventListener("click", () => {
+      state.mobileDay = i;
+      state.cursor = date;
+      render();
+    });
+    head.append(cell);
+  });
+  board.append(head);
+
+  const body = document.createElement("div");
+  body.className = "week-body";
+  body.append(renderHourGutter());
+  weekDates().forEach((date) => body.append(renderDayColumn(date, hourPx, window.innerWidth < 800)));
+  board.append(body);
+  return board;
+}
+
+function renderMobileDay() {
+  const hourPx = 42;
+  const date = weekDates()[state.mobileDay];
+  const wrap = document.createElement("div");
+  wrap.className = "mobile-day";
+
+  const chips = document.createElement("div");
+  chips.className = "day-chips";
+  weekDates().forEach((d, i) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    if (i === state.mobileDay) chip.classList.add("active");
+    if (sameDay(d, new Date())) chip.classList.add("today");
+    chip.textContent = `${WEEKDAYS_SHORT[i]} ${d.getDate()}`;
+    chip.addEventListener("click", () => {
+      state.mobileDay = i;
+      state.cursor = d;
+      render();
+    });
+    chips.append(chip);
+  });
+  wrap.append(chips);
+
+  const board = document.createElement("div");
+  board.className = "week-board mobile";
+  board.style.setProperty("--hour", `${hourPx}px`);
+  const body = document.createElement("div");
+  body.className = "week-body single";
+  body.append(renderHourGutter());
+  body.append(renderDayColumn(date, hourPx, false));
+  board.append(body);
+  wrap.append(board);
+
+  const list = document.createElement("div");
+  list.className = "day-list";
+  const items = itemsForDay(date);
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "이 날은 비어 있습니다. 빈 칸을 눌러 추가하세요.";
+    list.append(empty);
+  } else {
+    items.forEach((item) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "list-row";
+      const info = typeInfo(item.type);
+      row.style.borderColor = info.color;
+      const t = document.createElement("strong");
+      t.textContent = item.title;
+      const m = document.createElement("span");
+      m.textContent = `${item.kind === "block" ? "매주" : "일정"} · ${formatItemRange(item)}`;
+      row.append(t, m);
+      row.addEventListener("click", () => openEditor(item));
+      list.append(row);
+    });
+  }
+  wrap.append(list);
+  return wrap;
+}
+
+function renderMonth() {
+  const wrap = document.createElement("div");
+  wrap.className = "month";
+  const grid = document.createElement("div");
+  grid.className = "month-grid";
+  WEEKDAYS_SHORT.forEach((d, i) => {
+    const h = document.createElement("div");
+    h.className = "month-dow";
+    if (i >= 5) h.classList.add("weekend");
+    h.textContent = d;
+    grid.append(h);
+  });
+  const year = state.cursor.getFullYear();
+  const month = state.cursor.getMonth();
+  monthGrid(year, month).forEach((date) => {
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = "month-cell";
+    if (date.getMonth() !== month) cell.classList.add("muted");
+    if (sameDay(date, new Date())) cell.classList.add("today");
+    const num = document.createElement("strong");
+    num.textContent = String(date.getDate());
+    cell.append(num);
+    const items = itemsForDay(date).slice(0, 3);
+    items.forEach((item) => {
+      const pill = document.createElement("span");
+      pill.className = "month-pill";
+      const info = typeInfo(item.type);
+      pill.style.background = info.bg;
+      pill.style.color = info.color;
+      pill.textContent = item.title;
+      cell.append(pill);
+    });
+    const extra = itemsForDay(date).length - items.length;
+    if (extra > 0) {
+      const more = document.createElement("span");
+      more.className = "more";
+      more.textContent = `+${extra}`;
+      cell.append(more);
+    }
+    cell.addEventListener("click", () => {
+      state.cursor = date;
+      state.mobileDay = weekdayIndex(date);
+      state.view = "week";
+      render();
+    });
+    grid.append(cell);
+  });
+  wrap.append(grid);
+  return wrap;
+}
+
+function renderWeekAgenda() {
+  const wrap = document.createElement("div");
+  wrap.className = "agenda";
+  weekDates().forEach((date, i) => {
+    const section = document.createElement("section");
+    section.className = "agenda-day";
+    const h = document.createElement("h3");
+    h.textContent = `${WEEKDAYS[i]} ${date.getMonth() + 1}/${date.getDate()}`;
+    section.append(h);
+    const items = itemsForDay(date);
+    if (!items.length) {
+      const p = document.createElement("p");
+      p.className = "empty";
+      p.textContent = "일정 없음";
+      section.append(p);
+    } else {
+      items.forEach((item) => {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "list-row";
+        row.style.borderColor = typeInfo(item.type).color;
+        const t = document.createElement("strong");
+        t.textContent = item.title;
+        const m = document.createElement("span");
+        m.textContent = `${item.kind === "block" ? "매주 반복" : "이번만"} · ${formatItemRange(item)}${item.notes ? ` · ${item.notes}` : ""}`;
+        row.append(t, m);
+        row.addEventListener("click", () => openEditor(item));
+        section.append(row);
+      });
+    }
+    wrap.append(section);
+  });
+  return wrap;
+}
+
+function renderLegend() {
+  const legend = document.createElement("div");
+  legend.className = "legend";
+  TYPES.forEach((t) => {
+    const item = document.createElement("span");
+    item.className = "legend-item";
+    const swatch = document.createElement("i");
+    swatch.style.background = t.bg;
+    swatch.style.borderColor = t.color;
+    item.append(swatch, document.createTextNode(t.label));
+    legend.append(item);
+  });
+  return legend;
+}
+
+function renderEditor() {
+  const editor = state.editor;
+  if (!editor) return null;
+  const overlay = document.createElement("div");
+  overlay.className = "overlay";
+  overlay.addEventListener("click", (ev) => {
+    if (ev.target === overlay) closeEditor();
+  });
+
+  const dialog = document.createElement("form");
+  dialog.className = "dialog";
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+  dialog.innerHTML = "";
+
+  const h = document.createElement("h2");
+  h.textContent = editor.mode === "edit" ? "수정하기" : "추가하기";
+  dialog.append(h);
+
+  const kindField = fieldSelect("반복", "kind", [
+    ["block", "매주 반복 (시간계획)"],
+    ["event", "이 날짜만 (캘린더 일정)"],
+  ], editor.kind);
+  dialog.append(kindField);
+
+  dialog.append(fieldText("제목", "title", editor.title, "예: 준비하기"));
+  dialog.append(fieldSelect("종류", "type", TYPES.map((t) => [t.id, t.label]), editor.type));
+
+  const weekdayField = fieldSelect(
+    "요일",
+    "weekday",
+    WEEKDAYS.map((d, i) => [String(i), d]),
+    String(editor.weekday),
+  );
+  weekdayField.dataset.forKind = "block";
+  dialog.append(weekdayField);
+
+  const dateField = fieldInput("날짜", "date", "date", editor.date);
+  dateField.dataset.forKind = "event";
+  dialog.append(dateField);
+
+  const times = document.createElement("div");
+  times.className = "time-row";
+  times.append(fieldInput("시작", "start", "time", editor.start === "24:00" ? "00:00" : editor.start));
+  times.append(fieldInput("종료", "end", "time", editor.end === "24:00" ? "00:00" : editor.end));
+  dialog.append(times);
+
+  if (editor.endUnknown) {
+    const unknown = document.createElement("p");
+    unknown.className = "hint";
+    unknown.textContent = "끝나는 시각은 사진에 ? 로만 적혀 있어 읽을 수 없습니다. 아래 종료 시각은 그린 칸의 아래쪽입니다.";
+    dialog.append(unknown);
+  }
+
+  dialog.append(fieldArea("메모", "notes", editor.notes));
+
+  if (editor.error) {
+    const err = document.createElement("p");
+    err.className = "error";
+    err.textContent = editor.error;
+    dialog.append(err);
+  }
+
+  if (editor.confirmDelete) {
+    const warn = document.createElement("p");
+    warn.className = "error";
+    warn.id = "delete-confirm";
+    warn.textContent = editor.kind === "block" ? "이 시간 블록을 삭제할까요? 한 번 더 누르면 삭제됩니다." : "이 일정을 삭제할까요? 한 번 더 누르면 삭제됩니다.";
+    dialog.append(warn);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "dialog-actions";
+  if (editor.mode === "edit") {
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn danger";
+    del.id = "btn-delete";
+    del.textContent = editor.confirmDelete ? "삭제 확인" : "삭제";
+    del.addEventListener("click", deleteCurrent);
+    actions.append(del);
+  }
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn ghost";
+  cancel.textContent = "취소";
+  cancel.addEventListener("click", closeEditor);
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.className = "btn primary";
+  save.id = "btn-save";
+  save.textContent = "저장";
+  actions.append(cancel, save);
+  dialog.append(actions);
+
+  const syncKind = () => {
+    const kind = dialog.kind.value;
+    weekdayField.hidden = kind !== "block";
+    dateField.hidden = kind !== "event";
+  };
+  dialog.kind.addEventListener("change", syncKind);
+  syncKind();
+
+  dialog.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    saveEditor(dialog);
+  });
+
+  overlay.append(dialog);
+  return overlay;
+}
+
+function fieldText(label, name, value, placeholder) {
+  const wrap = document.createElement("label");
+  wrap.className = "field";
+  wrap.append(document.createTextNode(label));
+  const input = document.createElement("input");
+  input.id = `field-${name}`;
+  input.name = name;
+  input.value = value;
+  input.placeholder = placeholder || "";
+  input.required = name === "title";
+  wrap.append(input);
+  return wrap;
+}
+
+function fieldInput(label, name, type, value) {
+  const wrap = document.createElement("label");
+  wrap.className = "field";
+  wrap.append(document.createTextNode(label));
+  const input = document.createElement("input");
+  input.id = `field-${name}`;
+  input.name = name;
+  input.type = type;
+  input.value = value;
+  wrap.append(input);
+  return wrap;
+}
+
+function fieldArea(label, name, value) {
+  const wrap = document.createElement("label");
+  wrap.className = "field";
+  wrap.append(document.createTextNode(label));
+  const input = document.createElement("textarea");
+  input.id = `field-${name}`;
+  input.name = name;
+  input.rows = 3;
+  input.value = value;
+  wrap.append(input);
+  return wrap;
+}
+
+function fieldSelect(label, name, options, value) {
+  const wrap = document.createElement("label");
+  wrap.className = "field";
+  wrap.append(document.createTextNode(label));
+  const select = document.createElement("select");
+  select.id = `field-${name}`;
+  select.name = name;
+  options.forEach(([v, t]) => {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.textContent = t;
+    if (v === value) opt.selected = true;
+    select.append(opt);
+  });
+  wrap.append(select);
+  return wrap;
+}
+
+function render() {
+  app.replaceChildren();
+  const shell = document.createElement("div");
+  shell.className = "shell";
+
+  const header = document.createElement("header");
+  header.className = "top";
+  const brand = document.createElement("div");
+  brand.className = "brand";
+  const kicker = document.createElement("p");
+  kicker.textContent = "주간 계획과 캘린더";
+  const title = document.createElement("h1");
+  title.textContent = "시간계획표";
+  brand.append(kicker, title);
+
+  const tabs = document.createElement("nav");
+  tabs.className = "tabs";
+  [
+    ["plan", "주간 계획"],
+    ["week", "주간 캘린더"],
+    ["month", "월간 캘린더"],
+  ].forEach(([id, label]) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tab";
+    btn.dataset.view = id;
+    if (state.view === id) btn.classList.add("active");
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      state.view = id;
+      render();
+    });
+    tabs.append(btn);
+  });
+  header.append(brand, tabs);
+  shell.append(header);
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "toolbar";
+  const prev = document.createElement("button");
+  prev.type = "button";
+  prev.className = "btn ghost";
+  prev.id = "btn-prev";
+  prev.textContent = "이전";
+  prev.addEventListener("click", () => shiftCursor(-1));
+  const next = document.createElement("button");
+  next.type = "button";
+  next.className = "btn ghost";
+  next.id = "btn-next";
+  next.textContent = "다음";
+  next.addEventListener("click", () => shiftCursor(1));
+  const today = document.createElement("button");
+  today.type = "button";
+  today.className = "btn ghost";
+  today.id = "btn-today";
+  today.textContent = "오늘";
+  today.addEventListener("click", goToday);
+  const range = document.createElement("h2");
+  range.id = "range-label";
+  range.textContent = state.view === "month" ? monthLabel(state.cursor) : weekLabel(mondayOfCursor());
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "btn primary";
+  add.id = "btn-add";
+  add.textContent = state.view === "plan" ? "시간 블록 추가" : "일정 추가";
+  add.addEventListener("click", () => {
+    const date = state.view === "month" ? state.cursor : weekDates()[state.mobileDay] || state.cursor;
+    openEditor({
+      kind: state.view === "plan" ? "block" : "event",
+      weekday: weekdayIndex(date),
+      date: toISODate(date),
+      start: "09:00",
+      end: "10:00",
+      type: state.view === "plan" ? "other" : "event",
+    });
+  });
+  toolbar.append(prev, today, next, range, add);
+  shell.append(toolbar);
+
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent =
+    "사진 속 주간 계획이 시작값입니다. 블록과 일정은 눌러서 고칠 수 있고, 브라우저에 저장됩니다.";
+  shell.append(hint);
+  shell.append(renderLegend());
+
+  const main = document.createElement("main");
+  const mobile = window.matchMedia("(max-width: 800px)").matches;
+  if (state.view === "month") {
+    main.append(renderMonth());
+  } else if (mobile) {
+    main.append(renderMobileDay());
+    if (state.view === "week") main.append(renderWeekAgenda());
+  } else if (state.view === "week") {
+    main.append(renderWeekBoard("calendar"));
+    main.append(renderWeekAgenda());
+  } else {
+    main.append(renderWeekBoard("plan"));
+  }
+  shell.append(main);
+  app.append(shell);
+
+  const editor = renderEditor();
+  if (editor) app.append(editor);
+}
+
+window.addEventListener("resize", () => {
+  if (!state.editor) render();
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && state.editor) closeEditor();
+});
+
+render();
