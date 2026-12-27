@@ -17,19 +17,19 @@
   "rewrites": [
     {
       "source": "/api/shared-recipes/:id/photo",
-      "destination": "/api/shared-photo"
+      "destination": "/api/shared-photo?id=:id"
     },
     {
       "source": "/api/shared-recipes/:id/comments",
-      "destination": "/api/shared-comments"
+      "destination": "/api/shared-comments?id=:id"
     },
     {
       "source": "/api/gov-recipes/:seq",
-      "destination": "/api/gov-recipes"
+      "destination": "/api/gov-recipe?seq=:seq"
     },
     {
       "source": "/api/shared-recipes/:id",
-      "destination": "/api/shared-recipes"
+      "destination": "/api/shared-recipe?id=:id"
     },
     {
       "source": "/api/:p1/:p2/:p3",
