@@ -5,14 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/migrate.mjs",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "node server.mjs",
+    "start": "node server.mjs"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
     "jspdf": "^4.2.1",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",

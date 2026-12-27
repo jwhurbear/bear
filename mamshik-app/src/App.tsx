@@ -1,15 +1,14 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { CameraInbound } from "./CameraInbound";
+import { CatalogOverlay } from "./ShareCatalog";
 import {
   ALLERGY_OPTIONS,
   DEFAULT_CHILD,
   DIFFICULTY_LABEL,
-  FOOD_TYPES,
   FOOD_TYPE_LABEL,
   FRIDGE_QUICK_SEEDS,
   GRADE_BY_LEVEL,
   INITIAL_INVENTORY,
-  RECIPES,
   SCHOOL_LEVEL_LABEL,
   SLOT_LABEL,
   STORAGE_LABEL,
@@ -1952,80 +1951,6 @@ function MenuDetail({
         </button>
       </div>
     </div>
-  );
-}
-
-function CatalogOverlay({
-  child,
-  foodType,
-  onClose,
-  onPickType,
-  onOpenRecipe,
-}: {
-  child: ChildProfile;
-  foodType?: string;
-  onClose: () => void;
-  onPickType: (foodType?: string) => void;
-  onOpenRecipe: (recipeId: string, slot: MealSlot) => void;
-}) {
-  const recipes = RECIPES.filter((recipe) => {
-    if (foodType && recipe.foodType !== foodType) return false;
-    if (recipe.allergyTags.some((tag) => child.allergies.includes(tag))) {
-      return false;
-    }
-    return true;
-  });
-  return (
-    <Overlay title="레시피 카탈로그" onClose={onClose}>
-      <p className="lead">
-        앱 안에 적어 둔 음식 유형과 레시피입니다. 외부 사이트에서 가져오지
-        않습니다.
-      </p>
-      <div className="chips" style={{ margin: "12px 0" }}>
-        <button
-          type="button"
-          className={!foodType ? "on" : ""}
-          onClick={() => onPickType(undefined)}
-        >
-          전체
-        </button>
-        {FOOD_TYPES.map((type) => (
-          <button
-            key={type.id}
-            type="button"
-            className={foodType === type.id ? "on" : ""}
-            onClick={() => onPickType(type.id)}
-          >
-            {type.name}
-          </button>
-        ))}
-      </div>
-      {child.allergies.length > 0 && (
-        <p className="muted" style={{ fontSize: "0.82rem" }}>
-          선택한 알레르기 제외: {child.allergies.join(", ")}
-        </p>
-      )}
-      <div className="stack gap-8">
-        {recipes.map((recipe) => (
-          <button
-            key={recipe.id}
-            type="button"
-            className="card"
-            style={{ textAlign: "left" }}
-            onClick={() => onOpenRecipe(recipe.id, recipe.slot)}
-          >
-            <strong>{recipe.name}</strong>
-            <div className="muted" style={{ fontSize: "0.82rem" }}>
-              {FOOD_TYPE_LABEL[recipe.foodType]} · 주재료{" "}
-              {recipe.mainIngredients.join(", ")} · {recipe.servings}인분 ·{" "}
-              {recipe.allergyTags.length
-                ? recipe.allergyTags.join(", ")
-                : "알레르기 태그 없음"}
-            </div>
-          </button>
-        ))}
-      </div>
-    </Overlay>
   );
 }
 
