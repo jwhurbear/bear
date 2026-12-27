@@ -26,6 +26,40 @@ export async function sql(text, params = []) {
   return (await (await cache.dbLocal).query(text, params)).rows;
 }
 
+export async function withTransaction(run) {
+  if (databaseUrl !== "") {
+    cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    const client = await cache.dbPool.connect();
+    try {
+      await client.query("begin");
+      const result = await run(async (text, params = []) => (await client.query(text, params)).rows);
+      await client.query("commit");
+      return result;
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  const building =
+    process.env.npm_lifecycle_event === "build" ||
+    process.env.NEXT_PHASE === "phase-production-build";
+  if (published && !building) {
+    throw new Error(
+      "DATABASE_URL is not set: declare the database in cursor-app.json and publish again",
+    );
+  }
+  cache.dbLocal ??= startLocal().catch((error) => {
+    cache.dbLocal = undefined;
+    throw error;
+  });
+  const db = await cache.dbLocal;
+  return db.transaction(async (tx) =>
+    run(async (text, params = []) => (await tx.query(text, params)).rows),
+  );
+}
+
 async function startLocal() {
   const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : ".pglite");
   try {
