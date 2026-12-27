@@ -1,4 +1,5 @@
 import type {
+  ChildProfile,
   InventoryLot,
   PackTemplate,
   PlanDay,
@@ -288,6 +289,88 @@ export const RECIPES: Recipe[] = [
     imageCredit: "Unsplash · rice bowl",
     imageLicense: "Unsplash",
   },
+  {
+    id: "r15",
+    name: "구운 고구마",
+    slot: "breakfast",
+    minutes: 25,
+    difficulty: "easy",
+    allergyTags: [],
+    steps: ["고구마 씻기", "오븐이나 에어프라이어에 굽기"],
+    ingredients: [{ ingredientId: "sweetpotato", name: "고구마", qty: 150, unit: "g" }],
+    nutritionNote: "식이섬유 (추정)",
+    imageUrl: "/recipes/r2.jpg",
+    imageCredit: "Unsplash · healthy bowl",
+    imageLicense: "Unsplash",
+  },
+  {
+    id: "r16",
+    name: "담백 채소덮밥",
+    slot: "dinner",
+    minutes: 20,
+    difficulty: "easy",
+    allergyTags: [],
+    steps: ["채소 볶기", "밥 위에 올리기"],
+    ingredients: [
+      { ingredientId: "rice", name: "밥", qty: 150, unit: "g" },
+      { ingredientId: "carrot", name: "당근", qty: 40, unit: "g" },
+      { ingredientId: "spinach", name: "시금치", qty: 40, unit: "g" },
+      { ingredientId: "onion", name: "양파", qty: 40, unit: "g" },
+    ],
+    nutritionNote: "알레르기 대체 저녁 (추정)",
+    imageUrl: "/recipes/r10.jpg",
+    imageCredit: "Unsplash · rice bowl",
+    imageLicense: "Unsplash",
+  },
+  {
+    id: "r17",
+    name: "바나나 한 개",
+    slot: "snack",
+    minutes: 1,
+    difficulty: "easy",
+    allergyTags: [],
+    steps: ["바나나 껍질 벗기기"],
+    ingredients: [{ ingredientId: "banana", name: "바나나", qty: 1, unit: "개" }],
+    nutritionNote: "간편 간식 (추정)",
+    imageUrl: "/recipes/r6.jpg",
+    imageCredit: "Unsplash · dessert bowl",
+    imageLicense: "Unsplash",
+  },
+  {
+    id: "r18",
+    name: "맑은 미역국",
+    slot: "dinner",
+    minutes: 25,
+    difficulty: "easy",
+    allergyTags: [],
+    steps: ["미역 불리기", "국 끓이기", "밥과 함께"],
+    ingredients: [
+      { ingredientId: "seaweed", name: "미역", qty: 15, unit: "g" },
+      { ingredientId: "rice", name: "밥", qty: 150, unit: "g" },
+    ],
+    nutritionNote: "대두 없이 국물 (추정)",
+    imageUrl: "/recipes/r8.jpg",
+    imageCredit: "Unsplash · warm bowl",
+    imageLicense: "Unsplash",
+  },
+  {
+    id: "r19",
+    name: "감자 채소볶음",
+    slot: "lunch",
+    minutes: 20,
+    difficulty: "easy",
+    allergyTags: [],
+    steps: ["감자·당근 썰기", "팬에 볶기"],
+    ingredients: [
+      { ingredientId: "potato", name: "감자", qty: 120, unit: "g" },
+      { ingredientId: "carrot", name: "당근", qty: 40, unit: "g" },
+      { ingredientId: "onion", name: "양파", qty: 40, unit: "g" },
+    ],
+    nutritionNote: "주말·도시락 점심 (추정)",
+    imageUrl: "/recipes/r3.jpg",
+    imageCredit: "Unsplash · chicken dish",
+    imageLicense: "Unsplash",
+  },
 ];
 
 export const recipeById = Object.fromEntries(RECIPES.map((r) => [r.id, r]));
@@ -309,13 +392,14 @@ export const PACK_TEMPLATES: Record<string, PackTemplate> = {
   rice: { name: "쌀", qty: 2000, unit: "g", shelfDays: 180 },
   flour: { name: "밀가루", qty: 500, unit: "g", shelfDays: 90 },
   kimchi: { name: "김치", qty: 500, unit: "g", shelfDays: 30 },
-  onion: { name: "양파", qty: 3, unit: "개", shelfDays: 14 },
+  onion: { name: "양파", qty: 450, unit: "g", shelfDays: 14 },
   seaweed: { name: "미역", qty: 50, unit: "g", shelfDays: 365 },
   sweetpotato: { name: "고구마", qty: 500, unit: "g", shelfDays: 14 },
   bread: { name: "식빵", qty: 6, unit: "장", shelfDays: 5 },
   butter: { name: "버터", qty: 100, unit: "g", shelfDays: 30 },
   doenjang: { name: "된장", qty: 250, unit: "g", shelfDays: 180 },
-  zucchini: { name: "애호박", qty: 2, unit: "개", shelfDays: 7 },
+  zucchini: { name: "애호박", qty: 400, unit: "g", shelfDays: 7 },
+  potato: { name: "감자", qty: 500, unit: "g", shelfDays: 14 },
   cereal: { name: "시리얼", qty: 300, unit: "g", shelfDays: 90 },
 };
 
@@ -342,10 +426,10 @@ export const FRIDGE_QUICK_SEEDS: {
   shelfDays: number;
   category: "veg" | "protein" | "other";
 }[] = [
-  { ingredientId: "onion", name: "양파", qty: 3, unit: "개", shelfDays: 14, category: "veg" },
-  { ingredientId: "carrot", name: "당근", qty: 2, unit: "개", shelfDays: 10, category: "veg" },
-  { ingredientId: "potato", name: "감자", qty: 3, unit: "개", shelfDays: 14, category: "veg" },
-  { ingredientId: "tofu", name: "두부", qty: 1, unit: "모", shelfDays: 5, category: "protein" },
+  { ingredientId: "onion", name: "양파", qty: 450, unit: "g", shelfDays: 14, category: "veg" },
+  { ingredientId: "carrot", name: "당근", qty: 300, unit: "g", shelfDays: 10, category: "veg" },
+  { ingredientId: "potato", name: "감자", qty: 500, unit: "g", shelfDays: 14, category: "veg" },
+  { ingredientId: "tofu", name: "두부", qty: 300, unit: "g", shelfDays: 5, category: "protein" },
   { ingredientId: "chicken", name: "닭고기", qty: 500, unit: "g", shelfDays: 3, category: "protein" },
   { ingredientId: "egg", name: "계란", qty: 10, unit: "개", shelfDays: 14, category: "protein" },
   { ingredientId: "spinach", name: "시금치", qty: 200, unit: "g", shelfDays: 3, category: "veg" },
@@ -382,10 +466,18 @@ export function buildWeekPlan(): PlanDay[] {
   });
 }
 
+export function monthSkeleton(days = 30): PlanDay[] {
+  return Array.from({ length: days }, (_, i) => ({
+    date: iso(i),
+    meals: {},
+    locked: {},
+  }));
+}
+
 export function buildMonthPlan(): PlanDay[] {
-  const breakfasts = ["r1", "r11", "r2"];
-  const dinners = ["r3", "r4", "r12", "r14", "r5", "r8"];
-  const snacks = ["r6", "r7", "r13"];
+  const breakfasts = ["r1", "r11", "r2", "r15"];
+  const dinners = ["r3", "r4", "r12", "r14", "r5", "r8", "r16", "r18"];
+  const snacks = ["r6", "r7", "r13", "r17"];
   const out: PlanDay[] = [];
   for (let i = 0; i < 30; i++) {
     const date = iso(i);
@@ -395,7 +487,7 @@ export function buildMonthPlan(): PlanDay[] {
       date,
       meals: {
         breakfast: breakfasts[i % breakfasts.length],
-        ...(weekend ? { lunch: "r10" } : {}),
+        ...(weekend ? { lunch: i % 2 === 0 ? "r10" : "r19" } : {}),
         dinner: dinners[i % dinners.length],
         snack: snacks[i % snacks.length],
       },
@@ -647,6 +739,32 @@ export const CAMERA_SAMPLE = {
   storagePlace: "pantry" as StoragePlace,
   ingredientId: "doenjang",
   shelfDays: 180,
+};
+
+export const INGREDIENT_ALLERGY: Record<string, string> = {
+  egg: "알류",
+  milk: "우유",
+  yogurt: "우유",
+  cheese: "우유",
+  butter: "우유",
+  flour: "밀",
+  bread: "밀",
+  cereal: "밀",
+  tofu: "대두",
+  doenjang: "대두",
+  chicken: "닭고기",
+  apple: "사과",
+};
+
+export const DEFAULT_CHILD: ChildProfile = {
+  nickname: "민준",
+  grade: "초2",
+  schoolLevel: "elementary",
+  sex: "남",
+  lunchAtSchool: true,
+  allergies: [],
+  picky: ["브로콜리"],
+  servings: 3,
 };
 
 export function offersForIngredient(ingredientId: string): ProductOffer[] {

@@ -67,6 +67,39 @@ export type ChildProfile = {
   servings?: number;
 };
 
+export type IngredientUse = {
+  ingredientId: string;
+  name: string;
+  qty: number;
+  unit: string;
+};
+
+/** Lot-level cook deduction so cancel/correct can restore the same lots. */
+export type CookDeduction = {
+  lotId: string;
+  ingredientId: string;
+  name: string;
+  qty: number;
+  unit: string;
+  expiresAt: string;
+  estimated?: boolean;
+  storagePlace?: StoragePlace;
+  brand?: string;
+  openedAt?: string;
+};
+
+export type CookRecord = {
+  id: string;
+  date: string;
+  slot: MealSlot;
+  recipeId: string;
+  recipeName: string;
+  servings: number;
+  usage: IngredientUse[];
+  deductions: CookDeduction[];
+  cookedAt: string;
+};
+
 export type AppData = {
   onboarded: boolean;
   child: ChildProfile;
@@ -76,6 +109,7 @@ export type AppData = {
   shopChecked: string[];
   savedPlans?: Partial<Record<Horizon, PlanDay[]>>;
   mockAlertsEnabled?: boolean;
+  cookedMeals: CookRecord[];
 };
 
 export type PackTemplate = {
