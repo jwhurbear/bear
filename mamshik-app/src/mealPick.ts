@@ -15,10 +15,46 @@ type ServerPickDay = {
   meals?: Partial<Record<CoreMealSlot, string>>;
 };
 
+export type MealPickFailureDetail = {
+  status?: number;
+  type?: string;
+  code?: string;
+};
+
 type ServerPickResponse = {
   source?: string;
+  reason?: string;
   picks?: ServerPickDay[];
+  detail?: MealPickFailureDetail;
 };
+
+let lastFailureDetail: MealPickFailureDetail | null = null;
+
+export function lastMealPickFailureDetail(): MealPickFailureDetail | null {
+  return lastFailureDetail;
+}
+
+export function formatMealPickFailureDetail(
+  detail: MealPickFailureDetail | null,
+): string {
+  if (!detail) return "";
+  const parts: string[] = [];
+  if (detail.status) parts.push(String(detail.status));
+  if (detail.type) parts.push(detail.type);
+  if (detail.code) parts.push(detail.code);
+  return parts.join(" · ");
+}
+
+function rememberFailureDetail(detail: MealPickFailureDetail | undefined) {
+  const next: MealPickFailureDetail = {};
+  const status = Number(detail?.status);
+  if (Number.isInteger(status) && status >= 100 && status <= 599) next.status = status;
+  const type = String(detail?.type ?? "").trim();
+  if (/^[A-Za-z0-9._-]{1,64}$/.test(type) && !/^sk-/i.test(type)) next.type = type;
+  const code = String(detail?.code ?? "").trim();
+  if (/^[A-Za-z0-9._-]{1,64}$/.test(code) && !/^sk-/i.test(code)) next.code = code;
+  lastFailureDetail = Object.keys(next).length > 0 ? next : null;
+}
 
 function neededSlots(
   date: string,
@@ -94,11 +130,24 @@ export async function generateDefaultPlan(
         dates: current.map((day) => day.date),
       }),
     });
-    if (!res.ok) return fallback();
+    if (!res.ok) {
+      rememberFailureDetail(undefined);
+      return fallback();
+    }
     const body = (await res.json()) as ServerPickResponse;
-    if (body.source !== "ai" || !Array.isArray(body.picks)) return fallback();
-    return planFromServerPicks(body.picks, child, plannedMeals, current) ?? fallback();
+    if (body.source !== "ai" || !Array.isArray(body.picks)) {
+      rememberFailureDetail(body.reason === "model-failed" ? body.detail : undefined);
+      return fallback();
+    }
+    const plan = planFromServerPicks(body.picks, child, plannedMeals, current);
+    if (!plan) {
+      rememberFailureDetail(undefined);
+      return fallback();
+    }
+    rememberFailureDetail(undefined);
+    return plan;
   } catch {
+    rememberFailureDetail(undefined);
     return fallback();
   } finally {
     window.clearTimeout(timer);

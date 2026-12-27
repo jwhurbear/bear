@@ -95,8 +95,52 @@ export function eligibleMainDishes(recipes, { allergies = [], picky = [] } = {})
   });
 }
 
-function rulesResult(reason) {
-  return { source: "rules", reason, picks: [] };
+function rulesResult(reason, detail) {
+  const result = { source: "rules", reason, picks: [] };
+  if (detail) result.detail = detail;
+  return result;
+}
+
+const SAFE_TOKEN = /^[A-Za-z0-9._-]{1,64}$/;
+
+function safeToken(value, key = "") {
+  const text = String(value ?? "").trim();
+  if (!SAFE_TOKEN.test(text)) return "";
+  if (/^sk-/i.test(text)) return "";
+  if (key && text.includes(key)) return "";
+  return text;
+}
+
+function safeStatus(value) {
+  const status = Number(value);
+  return Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0;
+}
+
+function failureDetail({ status, type, code } = {}, key = "") {
+  const detail = {};
+  const safe = safeStatus(status);
+  if (safe) detail.status = safe;
+  const safeType = safeToken(type, key);
+  if (safeType) detail.type = safeType;
+  const safeCode = safeToken(code, key);
+  if (safeCode) detail.code = safeCode;
+  return Object.keys(detail).length > 0 ? detail : { type: "model-failed" };
+}
+
+async function readOpenAiFailure(res, key) {
+  const detail = { status: res.status };
+  try {
+    const text = await res.text();
+    const parsed = JSON.parse(text);
+    const err = parsed?.error;
+    if (err && typeof err === "object") {
+      if (err.type) detail.type = err.type;
+      if (err.code) detail.code = err.code;
+    }
+  } catch {
+    // Keep status only. Do not return the response body.
+  }
+  return failureDetail(detail, key);
 }
 
 function candidateLine(recipe) {
@@ -151,11 +195,21 @@ async function askModel(key, payload) {
         ],
       }),
     });
-    if (!res.ok) return null;
-    const body = await res.json();
-    return parseModelJson(body?.choices?.[0]?.message?.content);
-  } catch {
-    return null;
+    if (!res.ok) return { model: null, detail: await readOpenAiFailure(res, key) };
+    let body;
+    try {
+      body = await res.json();
+    } catch {
+      return { model: null, detail: failureDetail({ status: res.status, type: "invalid-content" }, key) };
+    }
+    const model = parseModelJson(body?.choices?.[0]?.message?.content);
+    if (!model) {
+      return { model: null, detail: failureDetail({ status: res.status, type: "invalid-content" }, key) };
+    }
+    return { model, detail: null };
+  } catch (err) {
+    const type = err?.name === "AbortError" ? "timeout" : "network";
+    return { model: null, detail: failureDetail({ type }, key) };
   } finally {
     clearTimeout(timer);
   }
@@ -227,7 +281,7 @@ export async function pickMainDishes(input = {}) {
   if (candidates.length === 0) return rulesResult("no-candidates");
 
   const bySeq = new Map(candidates.map((recipe) => [String(recipe.seq), recipe]));
-  const model = await askModel(
+  const asked = await askModel(
     key,
     buildPrompt({
       dates,
@@ -240,8 +294,8 @@ export async function pickMainDishes(input = {}) {
       candidates,
     }),
   );
-  if (!model) return rulesResult("model-failed");
-  const picks = validatePicks(model, { dates, plannedMeals, lunchAtSchool, bySeq });
+  if (!asked.model) return rulesResult("model-failed", asked.detail);
+  const picks = validatePicks(asked.model, { dates, plannedMeals, lunchAtSchool, bySeq });
   if (!picks) return rulesResult("invalid-picks");
   return { source: "ai", picks };
 }
