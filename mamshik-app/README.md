@@ -10,14 +10,23 @@ npm install
 npm run dev
 ```
 
+프로덕션 확인:
+
+```bash
+npm run build
+npm start
+```
+
 로컬 저장 키: `mamshik-mvp-v4-loop`
+
+게시 호스트는 Vite 정적 빌드만 올리면 `/api/*`를 처리하지 않습니다. `api/[...path].mjs`가 같은 서버 핸들러로 `/api/gov-recipes`와 `/api/shared-recipes`를 JSON으로 응답합니다. COOKRCP01 인증키는 서버의 `FOODSAFETY_API_KEY`만 읽고, 키가 없으면 공개 샘플을 씁니다.
 
 ## 포함 화면
 
 - 온보딩(동의 · 초·중·고 · 알레르기 · 월간 식단)
 - 하단 4탭: 오늘 · 식단 · 장보기 · 냉장고
 - 음식 유형·레시피 카탈로그와 알레르기·재고·식단을 보는 추천
-- 식품안전나라 COOKRCP01 공공 레시피(서버에서만 인증키 사용, 출처 표시)
+- 식품안전나라 COOKRCP01 공공 레시피(서버에서만 `FOODSAFETY_API_KEY` 사용, 키가 없으면 공개 샘플, 출처 표시)
 - 방문자 아이 레시피 나눔과 댓글(닉네임, Postgres/PGlite)
 - 메뉴 변경, 구매 체크 후 입고, 조리 완료 차감, 사용량 수정·조리 취소
 - 식단 탭에서 아침·점심·저녁을 고르고, 기본은 저녁. 세 끼를 모두 고르면 함께 표시
