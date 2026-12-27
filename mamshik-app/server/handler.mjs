@@ -1,5 +1,6 @@
 import { inferAllergy, recipeConflicts } from "./allergy.mjs";
 import { fetchGovImage, getGovCatalog, publicGovStatus } from "./gov.mjs";
+import { pathToken } from "./path-token.mjs";
 import {
   addSharedComment,
   createSharedRecipe,
@@ -49,21 +50,34 @@ async function readJson(request) {
 }
 
 function resolvePath(url) {
-  let path = url.pathname.replace(/\/+$/, "") || "/";
-  const p1 = url.searchParams.get("p1");
-  const p2 = url.searchParams.get("p2");
-  const p3 = url.searchParams.get("p3");
-  if (path === "/api/nested" && p1) {
-    path = ["/api", p1, p2, p3].filter((part) => part != null && part !== "").join("/");
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  if (path !== "/api/nested") return { path };
+  const p1 = pathToken(url.searchParams.get("p1") ?? "");
+  const p2Raw = url.searchParams.get("p2");
+  const p3Raw = url.searchParams.get("p3");
+  const p2 = p2Raw == null || p2Raw === "" ? "" : pathToken(p2Raw);
+  const p3 = p3Raw == null || p3Raw === "" ? "" : pathToken(p3Raw);
+  if (!p1 || (p2Raw && !p2) || (p3Raw && !p3)) {
+    return { error: "요청 경로를 확인해 주세요" };
   }
-  return path;
+  return { path: ["/api", p1, p2, p3].filter(Boolean).join("/") };
+}
+
+function nestedToken(path, pattern) {
+  const match = path.match(pattern);
+  if (!match) return null;
+  const token = pathToken(match[1]);
+  if (!token) return { error: "요청 경로를 확인해 주세요" };
+  return { token };
 }
 
 export async function handleApi(request) {
   const url = new URL(request.url);
-  const path = resolvePath(url);
+  const resolved = resolvePath(url);
+  if (resolved.error) return json(400, { error: resolved.error });
+  const path = resolved.path;
   try {
-    if (request.method === "GET" && path === "/api/gov-recipes" && !url.searchParams.get("seq")) {
+    if (request.method === "GET" && path === "/api/gov-recipes") {
       const catalog = await getGovCatalog();
       const allergies = (url.searchParams.get("allergies") ?? "")
         .split(",")
@@ -99,21 +113,24 @@ export async function handleApi(request) {
       });
     }
 
-    const govOne =
-      path.match(/^\/api\/gov-recipes\/([^/]+)$/) ||
-      (path === "/api/gov-recipes" && url.searchParams.get("seq")
-        ? [null, url.searchParams.get("seq")]
-        : null);
-    if (request.method === "GET" && govOne) {
+    const govNested = nestedToken(path, /^\/api\/gov-recipes\/([^/]+)$/);
+    if (govNested?.error) return json(400, { error: govNested.error });
+    const govQuery =
+      path === "/api/gov-recipe" ? pathToken(url.searchParams.get("seq") ?? "") : "";
+    if (path === "/api/gov-recipe" && !govQuery) {
+      return json(400, { error: "요청 경로를 확인해 주세요" });
+    }
+    const govSeq = govNested?.token || govQuery;
+    if (request.method === "GET" && govSeq) {
       const catalog = await getGovCatalog();
       const recipe = catalog.recipes.find(
-        (row) => row.id === govOne[1] || row.seq === govOne[1],
+        (row) => row.id === govSeq || row.seq === govSeq,
       );
       if (!recipe) return json(404, { error: "레시피를 찾지 못했어요" });
       return json(200, { status: publicGovStatus(catalog), recipe });
     }
 
-    if (request.method === "GET" && path === "/api/shared-recipes" && !url.searchParams.get("id")) {
+    if (request.method === "GET" && path === "/api/shared-recipes") {
       const allergies = (url.searchParams.get("allergies") ?? "")
         .split(",")
         .map((s) => s.trim())
@@ -137,24 +154,30 @@ export async function handleApi(request) {
       return json(201, { recipe: created });
     }
 
-    const sharedOne =
-      path.match(/^\/api\/shared-recipes\/([^/]+)$/) ||
-      (path === "/api/shared-recipes" && url.searchParams.get("id")
-        ? [null, url.searchParams.get("id")]
-        : null);
-    if (request.method === "GET" && sharedOne) {
-      const recipe = await getSharedRecipe(sharedOne[1]);
+    const sharedNested = nestedToken(path, /^\/api\/shared-recipes\/([^/]+)$/);
+    if (sharedNested?.error) return json(400, { error: sharedNested.error });
+    const sharedQuery =
+      path === "/api/shared-recipe" ? pathToken(url.searchParams.get("id") ?? "") : "";
+    if (path === "/api/shared-recipe" && !sharedQuery) {
+      return json(400, { error: "요청 경로를 확인해 주세요" });
+    }
+    const sharedId = sharedNested?.token || sharedQuery;
+    if (request.method === "GET" && sharedId) {
+      const recipe = await getSharedRecipe(sharedId);
       if (!recipe) return json(404, { error: "레시피를 찾지 못했어요" });
       return json(200, { recipe });
     }
 
-    const sharedPhoto =
-      path.match(/^\/api\/shared-recipes\/([^/]+)\/photo$/) ||
-      (path === "/api/shared-photo" && url.searchParams.get("id")
-        ? [null, url.searchParams.get("id")]
-        : null);
-    if (request.method === "GET" && sharedPhoto) {
-      const photo = await getSharedPhoto(sharedPhoto[1]);
+    const photoNested = nestedToken(path, /^\/api\/shared-recipes\/([^/]+)\/photo$/);
+    if (photoNested?.error) return json(400, { error: photoNested.error });
+    const photoQuery =
+      path === "/api/shared-photo" ? pathToken(url.searchParams.get("id") ?? "") : "";
+    if (path === "/api/shared-photo" && !photoQuery) {
+      return json(400, { error: "요청 경로를 확인해 주세요" });
+    }
+    const photoId = photoNested?.token || photoQuery;
+    if (request.method === "GET" && photoId) {
+      const photo = await getSharedPhoto(photoId);
       if (!photo) return json(404, { error: "사진이 없어요" });
       return new Response(photo.bytes, {
         status: 200,
@@ -165,14 +188,17 @@ export async function handleApi(request) {
       });
     }
 
-    const sharedComments =
-      path.match(/^\/api\/shared-recipes\/([^/]+)\/comments$/) ||
-      (path === "/api/shared-comments" && url.searchParams.get("id")
-        ? [null, url.searchParams.get("id")]
-        : null);
-    if (request.method === "POST" && sharedComments) {
+    const commentNested = nestedToken(path, /^\/api\/shared-recipes\/([^/]+)\/comments$/);
+    if (commentNested?.error) return json(400, { error: commentNested.error });
+    const commentQuery =
+      path === "/api/shared-comments" ? pathToken(url.searchParams.get("id") ?? "") : "";
+    if (path === "/api/shared-comments" && !commentQuery) {
+      return json(400, { error: "요청 경로를 확인해 주세요" });
+    }
+    const commentId = commentNested?.token || commentQuery;
+    if (request.method === "POST" && commentId) {
       if (!allowWrite(request)) return json(429, { error: "잠시 뒤에 다시 올려 주세요" });
-      const recipe = await addSharedComment(sharedComments[1], await readJson(request));
+      const recipe = await addSharedComment(commentId, await readJson(request));
       return json(201, { recipe });
     }
 
