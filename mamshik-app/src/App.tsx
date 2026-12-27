@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { CameraInbound } from "./CameraInbound";
 import {
   ALLERGY_OPTIONS,
@@ -43,7 +43,6 @@ import {
 } from "./loop";
 import {
   recommendFromCatalog,
-  recommendFromCatalogMaybeModel,
   swapAlternatives,
   type CatalogRecommendation,
   type SwapMode,
@@ -203,7 +202,7 @@ export default function App() {
     [data.planDays, data.inventory, data.child, data.cookedMeals],
   );
 
-  const ruleRecommendation = useMemo(
+  const recommendation = useMemo(
     () =>
       recommendFromCatalog(
         data.inventory,
@@ -213,31 +212,6 @@ export default function App() {
       ),
     [data.inventory, data.child, data.planDays],
   );
-  const recommendationKey = `${data.child.allergies.join("|")}:${data.child.servings ?? 3}:${data.planDays.map((d) => d.meals.dinner ?? "").join(",")}:${data.inventory.map((l) => `${l.ingredientId}:${l.qty}`).join(",")}`;
-  const [modelRecommendation, setModelRecommendation] = useState<{
-    key: string;
-    pick: CatalogRecommendation | null;
-  } | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void recommendFromCatalogMaybeModel(
-      data.inventory,
-      data.child,
-      data.planDays,
-      todayIso(),
-    ).then((pick) => {
-      if (!cancelled) setModelRecommendation({ key: recommendationKey, pick });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [data.inventory, data.child, data.planDays, recommendationKey]);
-
-  const recommendation =
-    modelRecommendation?.key === recommendationKey
-      ? modelRecommendation.pick
-      : ruleRecommendation;
 
   const confirmCook = (usage: IngredientUse[], servings: number) => {
     if (!cookRecipe) return;
@@ -1084,9 +1058,7 @@ function TodayScreen({
               ? `선택한 알레르기 제외: ${recommendation.avoidedAllergies.join(", ")}`
               : "선택한 알레르기 없음"}
             {" · "}
-            {recommendation.source === "model"
-              ? "모델이 카탈로그 안에서 순위"
-              : "규칙 기반 추천"}
+            규칙 기반 추천
           </p>
           <p className="muted" style={{ margin: "6px 0 0", fontSize: "0.8rem" }}>
             {recommendation.reasons.slice(0, 3).join(" · ")}

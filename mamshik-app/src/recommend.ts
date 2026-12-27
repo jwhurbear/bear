@@ -386,7 +386,7 @@ export function recipesUsingIngredient(ingredientId: string): Recipe[] {
 export type CatalogRecommendation = ScoredRecipe & {
   explanation: string;
   avoidedAllergies: string[];
-  source: "rules" | "model";
+  source: "rules";
 };
 
 function plannedRecipeIds(planDays: PlanDay[], fromDate: string, days = 7) {
@@ -433,7 +433,7 @@ function ruleExplain(
 
 /**
  * 카탈로그 + 현재 식단 + 냉장고 + 알레르기로 한 끼를 고릅니다.
- * 모델 키가 없으면 규칙만 씁니다.
+ * 순위는 앱 안의 규칙만 씁니다.
  */
 export function recommendFromCatalog(
   inventory: InventoryLot[],
@@ -505,99 +505,6 @@ export function recommendFromCatalog(
     source: "rules",
     explanation: ruleExplain(top, child, todayDinner?.name),
   };
-}
-
-function modelKey() {
-  const key = import.meta.env.VITE_RECIPE_RANK_KEY;
-  return typeof key === "string" && key.trim() ? key.trim() : "";
-}
-
-/**
- * 모델 키가 있으면 카탈로그 후보만 다시 고르거나 설명을 다듬습니다.
- * 외부 레시피 페이지는 요청하지 않습니다.
- */
-export async function recommendFromCatalogMaybeModel(
-  inventory: InventoryLot[],
-  child: ChildProfile,
-  planDays: PlanDay[],
-  today: string,
-): Promise<CatalogRecommendation | null> {
-  const fallback = recommendFromCatalog(inventory, child, planDays, today);
-  const key = modelKey();
-  if (!fallback || !key) return fallback;
-
-  const pool = rankRecipes(inventory, child)
-    .filter((row) => !child.allergies.some((a) => row.recipe.allergyTags.includes(a)))
-    .slice(0, 8)
-    .map((row) => ({
-      id: row.recipe.id,
-      name: row.recipe.name,
-      foodType: FOOD_TYPE_LABEL[row.recipe.foodType],
-      mainIngredients: row.recipe.mainIngredients,
-      allergyTags: row.recipe.allergyTags,
-      servings: row.recipe.servings,
-      coverage: row.coverage,
-    }));
-
-  try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        temperature: 0,
-        messages: [
-          {
-            role: "system",
-            content:
-              "You rank only the given catalog recipes. Reply with JSON {\"id\":\"...\",\"explanation\":\"...\"}. Never invent recipes or URLs.",
-          },
-          {
-            role: "user",
-            content: JSON.stringify({
-              allergies: child.allergies,
-              servings: child.servings ?? 3,
-              todayPlan: planDays.find((d) => d.date === today)?.meals ?? {},
-              fridge: inventory.map((l) => ({
-                name: l.name,
-                qty: l.qty,
-                unit: l.unit,
-              })),
-              catalog: pool,
-              fallbackId: fallback.recipe.id,
-            }),
-          },
-        ],
-      }),
-    });
-    if (!res.ok) return fallback;
-    const json = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    const content = json.choices?.[0]?.message?.content ?? "";
-    const parsed = JSON.parse(content) as { id?: string; explanation?: string };
-    const picked = pool.find((p) => p.id === parsed.id);
-    const scored = rankRecipes(inventory, child).find((s) => s.recipe.id === picked?.id);
-    if (!picked || !scored) return fallback;
-    if (child.allergies.some((a) => scored.recipe.allergyTags.includes(a))) {
-      return fallback;
-    }
-    return {
-      ...scored,
-      reasons: [...scored.reasons, "모델이 카탈로그 안에서 순위를 다시 봄"],
-      avoidedAllergies: [...child.allergies],
-      source: "model",
-      explanation:
-        typeof parsed.explanation === "string" && parsed.explanation.trim()
-          ? parsed.explanation.trim()
-          : fallback.explanation,
-    };
-  } catch {
-    return fallback;
-  }
 }
 
 export function explainSwap(fromId: string, toId: string, inventory: InventoryLot[]): string[] {
