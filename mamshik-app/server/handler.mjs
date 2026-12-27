@@ -1,7 +1,7 @@
 import { inferAllergy, recipeConflicts } from "./allergy.mjs";
 import { fetchGovImage, getGovCatalog, publicGovStatus } from "./gov.mjs";
 import { pickMainDishes } from "./meal-pick.mjs";
-import { callerKey } from "./meal-pick-limit.mjs";
+import { resolveCaller } from "./meal-pick-limit.mjs";
 import { pathToken } from "./path-token.mjs";
 import {
   addSharedComment,
@@ -109,8 +109,9 @@ export async function handleApi(request) {
 
     if (request.method === "POST" && path === "/api/meal-picks") {
       const body = await readJson(request);
-      const picked = await pickMainDishes(body, { caller: callerKey(request) });
-      return json(200, picked);
+      const identity = await resolveCaller(request);
+      const picked = await pickMainDishes(body, { caller: identity.key });
+      return json(200, picked, identity.setCookie ? { "set-cookie": identity.setCookie } : {});
     }
 
     if (request.method === "GET" && path === "/api/gov-image") {
