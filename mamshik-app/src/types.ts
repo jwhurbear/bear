@@ -31,6 +31,8 @@ export type InventoryLot = {
   /** 보관 장소 (Doc v1) */
   storagePlace?: StoragePlace;
   brand?: string;
+  /** 카메라·수동 입고 구매일 YYYY-MM-DD */
+  purchasedAt?: string;
 };
 
 export type Recipe = {
