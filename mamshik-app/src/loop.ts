@@ -10,12 +10,58 @@ import type {
   ChildProfile,
   CookDeduction,
   CookRecord,
+  CoreMealSlot,
   IngredientUse,
   InventoryLot,
   MealSlot,
   PlanDay,
   Recipe,
 } from "./types";
+
+export const CORE_MEAL_SLOTS: CoreMealSlot[] = ["breakfast", "lunch", "dinner"];
+
+export const DEFAULT_PLANNED_MEALS: CoreMealSlot[] = ["dinner"];
+
+export function normalizePlannedMeals(raw?: readonly string[]): CoreMealSlot[] {
+  const wanted = new Set(
+    (raw ?? []).filter((slot): slot is CoreMealSlot =>
+      CORE_MEAL_SLOTS.includes(slot as CoreMealSlot),
+    ),
+  );
+  const ordered = CORE_MEAL_SLOTS.filter((slot) => wanted.has(slot));
+  return ordered.length > 0 ? ordered : [...DEFAULT_PLANNED_MEALS];
+}
+
+export function plannedMealSet(plannedMeals?: readonly string[]) {
+  return new Set(normalizePlannedMeals(plannedMeals));
+}
+
+/** Drop breakfast/lunch/dinner that the user did not set. Snack stays unused in shopping. */
+export function alignPlanToMeals(
+  planDays: PlanDay[],
+  plannedMeals?: readonly string[],
+): PlanDay[] {
+  const allowed = plannedMealSet(plannedMeals);
+  return planDays.map((day) => {
+    const meals: PlanDay["meals"] = {};
+    for (const slot of CORE_MEAL_SLOTS) {
+      if (allowed.has(slot) && day.meals[slot]) meals[slot] = day.meals[slot];
+    }
+    const locked: PlanDay["locked"] = {};
+    for (const slot of CORE_MEAL_SLOTS) {
+      if (allowed.has(slot) && day.locked?.[slot]) locked[slot] = true;
+    }
+    return { date: day.date, meals, locked };
+  });
+}
+
+export function planNeedsMealFill(
+  planDays: PlanDay[],
+  plannedMeals?: readonly string[],
+) {
+  const allowed = normalizePlannedMeals(plannedMeals);
+  return planDays.some((day) => allowed.some((slot) => !day.meals[slot]));
+}
 
 export const BASE_SERVINGS = 3;
 
@@ -114,8 +160,15 @@ export function generateMonthlyPlan(
   child: ChildProfile,
   inventory: InventoryLot[],
   fromDate = todayIso(),
+  plannedMeals: readonly string[] = DEFAULT_PLANNED_MEALS,
 ): PlanDay[] {
-  return rebuildPlanFromStock(monthSkeleton(), inventory, child, fromDate);
+  return rebuildPlanFromStock(
+    monthSkeleton(),
+    inventory,
+    child,
+    fromDate,
+    plannedMeals,
+  );
 }
 
 export function planCoversToday(planDays: PlanDay[], today = todayIso()) {
@@ -158,8 +211,10 @@ export function weekIngredientNeed(
   cooked: CookRecord[],
   fromDate = todayIso(),
   days = 7,
+  plannedMeals: readonly string[] = DEFAULT_PLANNED_MEALS,
 ) {
   const cookedSlots = cookedSlotSet(cooked);
+  const allowed = plannedMealSet(plannedMeals);
   const end = new Date(fromDate + "T12:00:00");
   end.setDate(end.getDate() + days - 1);
   const endIso = end.toISOString().slice(0, 10);
@@ -169,6 +224,7 @@ export function weekIngredientNeed(
     if (day.date < fromDate || day.date > endIso) continue;
     for (const [slot, rid] of Object.entries(day.meals) as [MealSlot, string][]) {
       if (!rid) continue;
+      if (slot === "snack" || !allowed.has(slot as CoreMealSlot)) continue;
       if (cookedSlots.has(cookKey(day.date, slot))) continue;
       const recipe = recipeById[rid];
       if (!recipe) continue;
@@ -194,8 +250,16 @@ export function shoppingList(
   cooked: CookRecord[],
   child: ChildProfile,
   fromDate = todayIso(),
+  plannedMeals: readonly string[] = DEFAULT_PLANNED_MEALS,
 ): ShopNeedItem[] {
-  const need = weekIngredientNeed(planDays, servings, cooked, fromDate);
+  const need = weekIngredientNeed(
+    planDays,
+    servings,
+    cooked,
+    fromDate,
+    7,
+    plannedMeals,
+  );
   const stock = stockQtyMap(inventory);
   const items: ShopNeedItem[] = [];
   for (const [id, n] of need) {

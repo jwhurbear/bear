@@ -4,6 +4,9 @@ export type TabId = "today" | "plan" | "shop" | "fridge";
 
 export type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
 
+/** 식단에서 고르는 끼니. 기본은 저녁. */
+export type CoreMealSlot = "breakfast" | "lunch" | "dinner";
+
 export type Difficulty = "easy" | "normal" | "hard";
 
 export type FoodTypeId =
@@ -127,6 +130,8 @@ export type AppData = {
   horizon: Horizon;
   inventory: InventoryLot[];
   planDays: PlanDay[];
+  /** 식단에 넣을 끼니. 없으면 저녁만 */
+  plannedMeals?: CoreMealSlot[];
   shopChecked: string[];
   savedPlans?: Partial<Record<Horizon, PlanDay[]>>;
   mockAlertsEnabled?: boolean;

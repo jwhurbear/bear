@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
-import { recipeById, SCHOOL_LEVEL_LABEL } from "./data";
-import type { AppData, PlanDay } from "./types";
+import { recipeById, SCHOOL_LEVEL_LABEL, SLOT_LABEL } from "./data";
+import { normalizePlannedMeals } from "./loop";
+import type { AppData, CoreMealSlot, PlanDay } from "./types";
 
 const FONT_FILE = "NanumGothic-Regular.ttf";
 const FONT_NAME = "NanumGothic";
@@ -46,10 +47,14 @@ function isoFromParts(year: number, monthIndex: number, day: number) {
   return `${year}-${m}-${d}`;
 }
 
-function dinnerName(day: PlanDay | undefined) {
-  const id = day?.meals.dinner;
-  if (!id) return "";
-  return recipeById[id]?.name ?? "";
+function mealLines(day: PlanDay | undefined, plannedMeals: CoreMealSlot[]) {
+  if (!day) return [];
+  return plannedMeals.map((slot) => {
+    const id = day.meals[slot];
+    const name = id ? recipeById[id]?.name : "";
+    const label = SLOT_LABEL[slot];
+    return name ? `${label} ${name}` : `${label} 없음`;
+  });
 }
 
 function monthsInPlan(planDays: PlanDay[]) {
@@ -106,6 +111,8 @@ export async function buildMonthlyPlanPdf(data: AppData): Promise<Blob> {
   doc.addFont(FONT_FILE, FONT_NAME, "normal");
   doc.setFont(FONT_NAME, "normal");
 
+  const plannedMeals = normalizePlannedMeals(data.plannedMeals);
+  const mealLabel = plannedMeals.map((slot) => SLOT_LABEL[slot]).join("·");
   const planByDate = new Map(data.planDays.map((d) => [d.date, d]));
   const months = monthsInPlan(data.planDays);
   const family = familyPlanLabel(data);
@@ -123,7 +130,7 @@ export async function buildMonthlyPlanPdf(data: AppData): Promise<Blob> {
     doc.setFontSize(9);
     doc.setTextColor(90, 82, 74);
     doc.text(
-      `${school} · ${lunch} · ${servings}인 · 저녁 메뉴`,
+      `${school} · ${lunch} · ${servings}인 · ${mealLabel} 메뉴`,
       MARGIN_X,
       MARGIN_TOP + 19,
     );
@@ -167,9 +174,19 @@ export async function buildMonthlyPlanPdf(data: AppData): Promise<Blob> {
   const weekCount = blocks.reduce((n, b) => n + (b.endWeek - b.startWeek + 1), 0);
   const chrome = blocks.length * (titleH + weekH + gapH);
   const available = PAGE_H - MARGIN_BOTTOM - footerReserve - y - chrome;
-  const cellH = Math.max(14, Math.min(24, available / Math.max(weekCount, 1)));
+  const minCell = plannedMeals.length === 1 ? 14 : plannedMeals.length === 2 ? 18 : 22;
+  const maxCell = plannedMeals.length === 1 ? 24 : plannedMeals.length === 2 ? 28 : 32;
+  const cellH = Math.max(minCell, Math.min(maxCell, available / Math.max(weekCount, 1)));
+  const lineH = plannedMeals.length === 1 ? 3.3 : 2.8;
+  const menuSize = plannedMeals.length === 1 ? 7 : 5.6;
 
   for (const month of blocks) {
+    if (y + titleH + weekH + cellH > PAGE_H - MARGIN_BOTTOM - footerReserve) {
+      doc.addPage();
+      drawHeader();
+      y = MARGIN_TOP + 28;
+    }
+
     doc.setTextColor(26, 23, 20);
     doc.setFontSize(11);
     doc.text(`${month.year}년 ${month.monthIndex + 1}월`, MARGIN_X, y + 5);
@@ -186,6 +203,11 @@ export async function buildMonthlyPlanPdf(data: AppData): Promise<Blob> {
     y += weekH;
 
     for (let week = month.startWeek; week <= month.endWeek; week++) {
+      if (y + cellH > PAGE_H - MARGIN_BOTTOM - footerReserve) {
+        doc.addPage();
+        drawHeader();
+        y = MARGIN_TOP + 28;
+      }
       for (let col = 0; col < 7; col++) {
         const dayNum = week * 7 + col - month.firstWeekday + 1;
         const x = MARGIN_X + col * colW;
@@ -209,15 +231,21 @@ export async function buildMonthlyPlanPdf(data: AppData): Promise<Blob> {
         else doc.setTextColor(26, 23, 20);
         doc.text(String(dayNum), x + 1.6, y + 4.4);
 
-        const menu = dinnerName(planDay);
-        if (menu) {
+        const lines = mealLines(planDay, plannedMeals);
+        if (lines.length > 0) {
           doc.setTextColor(26, 23, 20);
-          doc.setFontSize(7);
-          drawWrapped(doc, menu, x + 1.5, y + 9.2, colW - 3, 3.3, 3);
-        } else if (inPlan) {
-          doc.setTextColor(140, 132, 124);
-          doc.setFontSize(6.4);
-          doc.text("저녁 없음", x + 1.5, y + 9.2);
+          doc.setFontSize(menuSize);
+          lines.forEach((line, i) => {
+            drawWrapped(
+              doc,
+              line,
+              x + 1.4,
+              y + 8.2 + i * (plannedMeals.length === 1 ? 6.6 : 4.4),
+              colW - 2.8,
+              lineH,
+              plannedMeals.length === 1 ? 3 : 1,
+            );
+          });
         }
       }
       y += cellH;
@@ -228,7 +256,7 @@ export async function buildMonthlyPlanPdf(data: AppData): Promise<Blob> {
   doc.setFontSize(8);
   doc.setTextColor(110, 101, 92);
   doc.text(
-    "식단 화면과 같은 월간 계획의 저녁 메뉴입니다.",
+    `식단 화면과 같은 월간 계획의 ${mealLabel} 메뉴입니다.`,
     MARGIN_X,
     Math.min(PAGE_H - 8, y + 2),
   );
