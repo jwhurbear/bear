@@ -12,7 +12,7 @@ const IMAGE_HOSTS = new Set([
 const memory = globalThis;
 
 function readKey() {
-  return process.env.DATA_GO_KR_KEY?.trim() ?? "";
+  return process.env.FOODSAFETY_API_KEY?.trim() ?? "";
 }
 
 function keyedUrl(key, start, end) {
@@ -147,7 +147,7 @@ async function fetchFromApi() {
       return {
         recipes: sample.rows.map(mapGovRow).filter((r) => r.seq && r.name),
         source: "sample",
-        note: "DATA_GO_KR_KEY was rejected by COOKRCP01",
+        note: "FOODSAFETY_API_KEY was rejected by COOKRCP01",
         keyAccepted: false,
         rejectCode: first.code || "unknown",
       };
@@ -161,7 +161,7 @@ async function fetchFromApi() {
   return {
     recipes: sample.rows.map(mapGovRow).filter((r) => r.seq && r.name),
     source: "sample",
-    note: "DATA_GO_KR_KEY missing; using sample endpoint",
+    note: "FOODSAFETY_API_KEY missing; using sample endpoint",
     keyAccepted: false,
   };
 }
@@ -254,12 +254,12 @@ export function publicGovStatus(catalog) {
   return {
     source: catalog.source,
     count: catalog.recipes.length,
-    keyName: "DATA_GO_KR_KEY",
+    keyName: "FOODSAFETY_API_KEY",
     keyAccepted: Boolean(catalog.keyAccepted),
     neededKey:
       catalog.keyAccepted
         ? ""
-        : "식품안전나라 COOKRCP01 OpenAPI 인증키 (현재 DATA_GO_KR_KEY는 COOKRCP01에서 거부됨)",
+        : "식품안전나라 COOKRCP01 OpenAPI 인증키 (서버의 FOODSAFETY_API_KEY)",
     sampleOnly: catalog.source !== "live",
   };
 }
