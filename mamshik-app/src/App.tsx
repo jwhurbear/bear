@@ -22,7 +22,11 @@ import {
 } from "./data";
 import { downloadMonthlyPlanPdf } from "./planPdf";
 import { govImageSrc, loadGovMealRecipes, lookupMealRecipe } from "./govPlan";
-import { generateDefaultPlan } from "./mealPick";
+import {
+  formatMealPickFailureDetail,
+  generateDefaultPlan,
+  lastMealPickFailureDetail,
+} from "./mealPick";
 import {
   alignPlanToMeals,
   applyCook,
@@ -194,6 +198,11 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [govReady, setGovReady] = useState(false);
   const [govError, setGovError] = useState("");
+  const [mealPickFailure, setMealPickFailure] = useState("");
+
+  const noteMealPickFailure = () => {
+    setMealPickFailure(formatMealPickFailureDetail(lastMealPickFailureDetail()));
+  };
 
   const cleanData = (next: AppData): AppData => {
     const shopChecked = pruneShopChecked(
@@ -263,6 +272,7 @@ export default function App() {
               cookedMeals: [],
               shopChecked: [],
             });
+            noteMealPickFailure();
             setGovReady(true);
           });
           return;
@@ -418,6 +428,7 @@ export default function App() {
             shopChecked: [],
             cookedMeals: [],
           });
+          noteMealPickFailure();
           showToast("가족 설정에 맞춰 월간 식단을 다시 만들었어요");
         },
       );
@@ -458,6 +469,7 @@ export default function App() {
         plannedMeals: nextMeals,
         planDays,
       });
+      noteMealPickFailure();
       showToast(`${nextMeals.map((slot) => SLOT_LABEL[slot]).join(" · ")} 식단으로 맞췄어요`);
     });
   };
@@ -516,6 +528,7 @@ export default function App() {
                   cookedMeals: [],
                   shopChecked: [],
                 });
+                noteMealPickFailure();
                 setTab("today");
               });
             }}
@@ -579,6 +592,7 @@ export default function App() {
               setSwapMode("any");
               setStack({ type: "swap", date: selectedDate, slot, recipeId });
             }}
+            mealPickFailure={mealPickFailure}
             onRegenerate={() => {
               const inventory = restoreAllCooks(data.inventory, data.cookedMeals);
               void generateDefaultPlan(
@@ -594,6 +608,7 @@ export default function App() {
                   shopChecked: [],
                   cookedMeals: [],
                 });
+                noteMealPickFailure();
                 showToast("월간 식단을 다시 만들었어요");
               });
             }}
@@ -1395,6 +1410,7 @@ function PlanScreen({
   onRegenerate,
   onPrint,
   onSettings,
+  mealPickFailure,
 }: {
   data: AppData;
   selectedDate: string;
@@ -1409,6 +1425,7 @@ function PlanScreen({
   onRegenerate: () => void;
   onPrint: () => void;
   onSettings: () => void;
+  mealPickFailure: string;
 }) {
   const anchor = data.planDays[0]?.date ?? todayIso();
   const monthLabel = (() => {
@@ -1457,6 +1474,11 @@ function PlanScreen({
       >
         월간 식단 자동 생성
       </button>
+      {mealPickFailure ? (
+        <p className="muted" data-meal-pick-failure="" style={{ margin: "8px 0 0" }}>
+          모델 호출 실패 · {mealPickFailure}
+        </p>
+      ) : null}
 
       <div className="month-grid" style={{ marginTop: 14 }}>
         {data.planDays.map((d) => {
