@@ -84,29 +84,27 @@ function normalizeData(raw: AppData): AppData {
     storagePlace: l.storagePlace ?? "fridge",
   }));
   const plannedMeals = normalizePlannedMeals(raw.plannedMeals);
-  let planDays = raw.planDays ?? [];
+  let planDays = alignPlanToMeals(raw.planDays ?? [], plannedMeals);
   let cookedMeals = raw.cookedMeals ?? [];
   let nextInventory: InventoryLot[] = inventory;
+  const droppedCooks = cookedMeals.filter(
+    (c) => c.slot === "snack" || !plannedMeals.includes(c.slot),
+  );
+  if (droppedCooks.length > 0) {
+    nextInventory = restoreAllCooks(nextInventory, droppedCooks);
+    cookedMeals = cookedMeals.filter(
+      (c) => c.slot !== "snack" && plannedMeals.includes(c.slot),
+    );
+  }
   if (
     planDays.length < 28 ||
     !planCoversToday(planDays) ||
-    planHasBlockedRecipe(planDays, child) ||
+    planHasBlockedRecipe(planDays, child, plannedMeals) ||
     planNeedsMealFill(planDays, plannedMeals)
   ) {
-    nextInventory = restoreAllCooks(inventory, cookedMeals);
+    nextInventory = restoreAllCooks(nextInventory, cookedMeals);
     cookedMeals = [];
     planDays = generateMonthlyPlan(child, nextInventory, todayIso(), plannedMeals);
-  } else {
-    planDays = alignPlanToMeals(planDays, plannedMeals);
-    const dropped = cookedMeals.filter(
-      (c) => !plannedMeals.includes(c.slot as CoreMealSlot),
-    );
-    if (dropped.length > 0) {
-      nextInventory = restoreAllCooks(nextInventory, dropped);
-    }
-    cookedMeals = cookedMeals.filter((c) =>
-      plannedMeals.includes(c.slot as CoreMealSlot),
-    );
   }
   const cooked = cookedMeals;
   const shopChecked = pruneShopChecked(

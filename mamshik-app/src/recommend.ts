@@ -303,8 +303,9 @@ export function rebuildPlanFromStock(
     if (day.date < fromDate) return day;
     const locked = day.locked ?? {};
     const usedToday = new Set<string>();
-    for (const [slot, on] of Object.entries(locked)) {
-      if (on && day.meals[slot as MealSlot]) usedToday.add(day.meals[slot as MealSlot]!);
+    for (const slot of ["breakfast", "lunch", "dinner"] as const) {
+      const recipeId = day.meals[slot];
+      if (locked[slot] && recipeId) usedToday.add(recipeId);
     }
 
     const meals: PlanDay["meals"] = { ...day.meals };
@@ -368,8 +369,9 @@ export function regenerateDayKeepingLocks(
   day: PlanDay,
   inventory: InventoryLot[],
   child: ChildProfile,
+  plannedMeals: readonly string[] = ["dinner"],
 ): PlanDay {
-  return rebuildPlanFromStock([day], inventory, child, day.date)[0] ?? day;
+  return rebuildPlanFromStock([day], inventory, child, day.date, plannedMeals)[0] ?? day;
 }
 
 export function recipesUsingIngredient(ingredientId: string): Recipe[] {
@@ -441,7 +443,7 @@ export function recommendFromCatalog(
 
   const todayPlan = planDays.find((d) => d.date === today);
   const todayIds = new Set(
-    Object.values(todayPlan?.meals ?? {}).filter(Boolean) as string[],
+    Object.values(todayPlan?.meals ?? {}).filter((id): id is string => Boolean(id)),
   );
   const weekIds = plannedRecipeIds(planDays, today);
   const weekCount = new Map<string, number>();
@@ -486,7 +488,9 @@ export function recommendFromCatalog(
           ? "아침 카탈로그"
           : preferredSlot === "lunch"
             ? "점심 카탈로그"
-            : "저녁 카탈로그",
+            : preferredSlot === "snack"
+              ? "간식 카탈로그"
+              : "저녁 카탈로그",
       );
     }
     return { ...row, score, reasons };

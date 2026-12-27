@@ -22,12 +22,12 @@ export const CORE_MEAL_SLOTS: CoreMealSlot[] = ["breakfast", "lunch", "dinner"];
 
 export const DEFAULT_PLANNED_MEALS: CoreMealSlot[] = ["dinner"];
 
+export function isCoreMealSlot(slot: string): slot is CoreMealSlot {
+  return slot === "breakfast" || slot === "lunch" || slot === "dinner";
+}
+
 export function normalizePlannedMeals(raw?: readonly string[]): CoreMealSlot[] {
-  const wanted = new Set(
-    (raw ?? []).filter((slot): slot is CoreMealSlot =>
-      CORE_MEAL_SLOTS.includes(slot as CoreMealSlot),
-    ),
-  );
+  const wanted = new Set((raw ?? []).filter(isCoreMealSlot));
   const ordered = CORE_MEAL_SLOTS.filter((slot) => wanted.has(slot));
   return ordered.length > 0 ? ordered : [...DEFAULT_PLANNED_MEALS];
 }
@@ -175,9 +175,16 @@ export function planCoversToday(planDays: PlanDay[], today = todayIso()) {
   return planDays.some((d) => d.date === today);
 }
 
-export function planHasBlockedRecipe(planDays: PlanDay[], child: ChildProfile) {
+export function planHasBlockedRecipe(
+  planDays: PlanDay[],
+  child: ChildProfile,
+  plannedMeals: readonly string[] = DEFAULT_PLANNED_MEALS,
+) {
+  const allowed = plannedMealSet(plannedMeals);
   for (const day of planDays) {
-    for (const rid of Object.values(day.meals)) {
+    for (const slot of CORE_MEAL_SLOTS) {
+      if (!allowed.has(slot)) continue;
+      const rid = day.meals[slot];
       if (!rid) continue;
       const recipe = recipeById[rid];
       if (recipe && !recipeAllowed(recipe, child)) return true;
@@ -222,9 +229,10 @@ export function weekIngredientNeed(
 
   for (const day of planDays) {
     if (day.date < fromDate || day.date > endIso) continue;
-    for (const [slot, rid] of Object.entries(day.meals) as [MealSlot, string][]) {
+    for (const slot of CORE_MEAL_SLOTS) {
+      if (!allowed.has(slot)) continue;
+      const rid = day.meals[slot];
       if (!rid) continue;
-      if (slot === "snack" || !allowed.has(slot as CoreMealSlot)) continue;
       if (cookedSlots.has(cookKey(day.date, slot))) continue;
       const recipe = recipeById[rid];
       if (!recipe) continue;
