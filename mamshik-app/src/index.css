@@ -1215,28 +1215,6 @@ button {
   margin-top: 8px;
 }
 
-.print-preview {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 12px;
-  background: #fff;
-  max-height: 360px;
-  overflow: auto;
-}
-
-.print-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.72rem;
-}
-
-.print-table th,
-.print-table td {
-  border: 1px solid var(--line);
-  padding: 4px 6px;
-  text-align: left;
-}
-
 .credit {
   font-size: 0.7rem;
   color: var(--muted);
@@ -1330,23 +1308,6 @@ button {
   border-color: var(--ink);
   background: var(--accent-soft);
   color: var(--ink);
-}
-
-@media print {
-  .app-shell,
-  .phone {
-    all: unset;
-  }
-  .tabbar,
-  .topbar,
-  .toast,
-  .sheet-backdrop {
-    display: none !important;
-  }
-  .print-preview {
-    max-height: none;
-    border: none;
-  }
 }
 
 @media (max-width: 480px) {

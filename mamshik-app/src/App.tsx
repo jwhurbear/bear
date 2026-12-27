@@ -12,12 +12,12 @@ import {
   STORAGE_LABEL,
   dateOffset,
   daysUntil,
-  formatDateLabel,
   offersForIngredient,
   packForIngredient,
   recipeById,
   schoolLevelFromGrade,
 } from "./data";
+import { downloadMonthlyPlanPdf } from "./planPdf";
 import {
   applyCook,
   cancelCook,
@@ -144,7 +144,6 @@ export default function App() {
     | { type: "camera" }
     | { type: "editLot"; lotId: string }
     | { type: "settings" }
-    | { type: "print" }
   >(null);
   const [swapMode, setSwapMode] = useState<SwapMode>("any");
   const [cookRecipe, setCookRecipe] = useState<{
@@ -391,7 +390,11 @@ export default function App() {
               });
               showToast("월간 식단을 다시 만들었어요");
             }}
-            onPrint={() => setStack({ type: "print" })}
+            onPrint={() => {
+              void downloadMonthlyPlanPdf(data)
+                .then(() => showToast("A4 식단 PDF를 저장했어요"))
+                .catch(() => showToast("PDF를 만들지 못했어요"));
+            }}
             onSettings={() => setStack({ type: "settings" })}
           />
         )}
@@ -682,66 +685,6 @@ export default function App() {
                 window.location.reload();
               }}
             />
-          </Overlay>
-        )}
-
-        {stack?.type === "print" && (
-          <Overlay title="식단 PDF 출력" onClose={() => setStack(null)}>
-            <p className="lead">
-              A4 인쇄용 HTML 미리보기예요. 브라우저 인쇄로 PDF 저장하세요.
-            </p>
-            <div className="print-preview" id="mamshik-print-area">
-              <h2>맘식 월간 식단 · {data.child.nickname}</h2>
-              <p className="muted">
-                {SCHOOL_LEVEL_LABEL[data.child.schoolLevel]} {data.child.grade} ·{" "}
-                {data.child.lunchAtSchool ? "평일 급식" : "도시락"}
-              </p>
-              <table className="print-table">
-                <thead>
-                  <tr>
-                    <th>날짜</th>
-                    <th>아침</th>
-                    <th>점심</th>
-                    <th>저녁</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.planDays.slice(0, 14).map((d) => (
-                    <tr key={d.date}>
-                      <td>{formatDateLabel(d.date)}</td>
-                      <td>
-                        {d.meals.breakfast
-                          ? recipeById[d.meals.breakfast]?.name
-                          : "—"}
-                      </td>
-                      <td>
-                        {d.meals.lunch
-                          ? recipeById[d.meals.lunch]?.name
-                          : data.child.lunchAtSchool
-                            ? "급식"
-                            : "—"}
-                      </td>
-                      <td>
-                        {d.meals.dinner
-                          ? recipeById[d.meals.dinner]?.name
-                          : "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <button
-              className="btn btn-primary btn-block"
-              type="button"
-              style={{ marginTop: 12 }}
-              onClick={() => {
-                window.print();
-                showToast("인쇄 대화상자를 열었어요");
-              }}
-            >
-              인쇄 / PDF 저장
-            </button>
           </Overlay>
         )}
 
