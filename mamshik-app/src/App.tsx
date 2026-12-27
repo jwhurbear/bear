@@ -1,12 +1,15 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CameraInbound } from "./CameraInbound";
 import {
   ALLERGY_OPTIONS,
   DEFAULT_CHILD,
   DIFFICULTY_LABEL,
+  FOOD_TYPES,
+  FOOD_TYPE_LABEL,
   FRIDGE_QUICK_SEEDS,
   GRADE_BY_LEVEL,
   INITIAL_INVENTORY,
+  RECIPES,
   SCHOOL_LEVEL_LABEL,
   SLOT_LABEL,
   STORAGE_LABEL,
@@ -38,7 +41,13 @@ import {
   usageCovered,
   type ShopNeedItem,
 } from "./loop";
-import { swapAlternatives, type SwapMode } from "./recommend";
+import {
+  recommendFromCatalog,
+  recommendFromCatalogMaybeModel,
+  swapAlternatives,
+  type CatalogRecommendation,
+  type SwapMode,
+} from "./recommend";
 import type {
   AppData,
   ChildProfile,
@@ -144,6 +153,7 @@ export default function App() {
     | { type: "camera" }
     | { type: "editLot"; lotId: string }
     | { type: "settings" }
+    | { type: "catalog"; foodType?: string }
   >(null);
   const [swapMode, setSwapMode] = useState<SwapMode>("any");
   const [cookRecipe, setCookRecipe] = useState<{
@@ -192,6 +202,42 @@ export default function App() {
       ),
     [data.planDays, data.inventory, data.child, data.cookedMeals],
   );
+
+  const ruleRecommendation = useMemo(
+    () =>
+      recommendFromCatalog(
+        data.inventory,
+        data.child,
+        data.planDays,
+        todayIso(),
+      ),
+    [data.inventory, data.child, data.planDays],
+  );
+  const recommendationKey = `${data.child.allergies.join("|")}:${data.child.servings ?? 3}:${data.planDays.map((d) => d.meals.dinner ?? "").join(",")}:${data.inventory.map((l) => `${l.ingredientId}:${l.qty}`).join(",")}`;
+  const [modelRecommendation, setModelRecommendation] = useState<{
+    key: string;
+    pick: CatalogRecommendation | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void recommendFromCatalogMaybeModel(
+      data.inventory,
+      data.child,
+      data.planDays,
+      todayIso(),
+    ).then((pick) => {
+      if (!cancelled) setModelRecommendation({ key: recommendationKey, pick });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.inventory, data.child, data.planDays, recommendationKey]);
+
+  const recommendation =
+    modelRecommendation?.key === recommendationKey
+      ? modelRecommendation.pick
+      : ruleRecommendation;
 
   const confirmCook = (usage: IngredientUse[], servings: number) => {
     if (!cookRecipe) return;
@@ -364,6 +410,11 @@ export default function App() {
             onShop={() => setTab("shop")}
             onCamera={() => setStack({ type: "camera" })}
             onFridge={() => setTab("fridge")}
+            recommendation={recommendation}
+            onOpenCatalog={() => setStack({ type: "catalog" })}
+            onApplyRecommend={(recipeId) =>
+              applySwap(todayPlan.date, "dinner", recipeId)
+            }
           />
         )}
         {tab === "plan" && (
@@ -672,6 +723,18 @@ export default function App() {
           );
         })()}
 
+        {stack?.type === "catalog" && (
+          <CatalogOverlay
+            child={data.child}
+            foodType={stack.foodType}
+            onClose={() => setStack(null)}
+            onPickType={(foodType) => setStack({ type: "catalog", foodType })}
+            onOpenRecipe={(recipeId, slot) =>
+              setStack({ type: "menu", recipeId, slot, date: todayPlan.date })
+            }
+          />
+        )}
+
         {stack?.type === "settings" && (
           <Overlay title="설정 · 가족" onClose={() => setStack(null)}>
             <SettingsBody
@@ -731,7 +794,12 @@ function ScreenHeader({
 }) {
   return (
     <div className="row between" style={{ marginBottom: 10 }}>
-      <div className="brand-mark">{title}</div>
+      <div>
+        <div className="brand-mark">해줄게</div>
+        <div className="muted" style={{ fontSize: "0.75rem" }}>
+          {title}
+        </div>
+      </div>
       <div className="row gap-8">
         {right}
         <button
@@ -876,6 +944,9 @@ function TodayScreen({
   onShop,
   onCamera,
   onFridge,
+  recommendation,
+  onOpenCatalog,
+  onApplyRecommend,
 }: {
   data: AppData;
   todayPlan: AppData["planDays"][0];
@@ -890,6 +961,9 @@ function TodayScreen({
   onShop: () => void;
   onCamera: () => void;
   onFridge: () => void;
+  recommendation: CatalogRecommendation | null;
+  onOpenCatalog: () => void;
+  onApplyRecommend: (recipeId: string) => void;
 }) {
   const dinnerId = todayPlan.meals.dinner;
   const dinner = dinnerId ? recipeById[dinnerId] : null;
@@ -971,6 +1045,83 @@ function TodayScreen({
           </div>
         )}
       </div>
+
+      {recommendation && (
+        <div className="card accent recommend-card" style={{ marginTop: 12 }}>
+          <div className="eyebrow">카탈로그 추천</div>
+          <button
+            type="button"
+            className="hero-title-btn"
+            onClick={() =>
+              onOpenMenu(recommendation.recipe.id, recommendation.recipe.slot)
+            }
+          >
+            <h2 className="h2" style={{ marginTop: 6 }}>
+              {recommendation.recipe.name}
+            </h2>
+          </button>
+          <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.84rem" }}>
+            {FOOD_TYPE_LABEL[recommendation.recipe.foodType]} · 주재료{" "}
+            {recommendation.recipe.mainIngredients.join(", ")} ·{" "}
+            {recommendation.recipe.servings}인분 · {recommendation.recipe.minutes}분
+          </p>
+          <div className="chips" style={{ marginBottom: 8 }}>
+            {recommendation.recipe.allergyTags.length === 0 ? (
+              <span className="chip soft">알레르기 태그 없음</span>
+            ) : (
+              recommendation.recipe.allergyTags.map((tag) => (
+                <span key={tag} className="chip warn">
+                  {tag}
+                </span>
+              ))
+            )}
+          </div>
+          <p className="lead" style={{ margin: 0 }}>
+            {recommendation.explanation}
+          </p>
+          <p className="muted" style={{ margin: "8px 0 0", fontSize: "0.8rem" }}>
+            {recommendation.avoidedAllergies.length > 0
+              ? `선택한 알레르기 제외: ${recommendation.avoidedAllergies.join(", ")}`
+              : "선택한 알레르기 없음"}
+            {" · "}
+            {recommendation.source === "model"
+              ? "모델이 카탈로그 안에서 순위"
+              : "규칙 기반 추천"}
+          </p>
+          <p className="muted" style={{ margin: "6px 0 0", fontSize: "0.8rem" }}>
+            {recommendation.reasons.slice(0, 3).join(" · ")}
+          </p>
+          <div className="row gap-8" style={{ marginTop: 12 }}>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              style={{ flex: 1 }}
+              onClick={() =>
+                onOpenMenu(recommendation.recipe.id, recommendation.recipe.slot)
+              }
+            >
+              레시피 보기
+            </button>
+            <button
+              className="btn btn-primary"
+              type="button"
+              style={{ flex: 1 }}
+              onClick={() => onApplyRecommend(recommendation.recipe.id)}
+            >
+              오늘 저녁으로
+            </button>
+          </div>
+        </div>
+      )}
+
+      <button
+        type="button"
+        className="btn btn-ghost btn-block"
+        style={{ marginTop: 10 }}
+        onClick={onOpenCatalog}
+      >
+        음식 유형 · 레시피 카탈로그
+      </button>
 
       <div className="summary-chips">
         <button type="button" className="summary-chip" onClick={onShop}>
@@ -1542,7 +1693,7 @@ function Onboarding({
           <div className="onboard-hero">
             <div className="eyebrow">DOC V1.0</div>
             <h1 className="brand" style={{ color: "#fffdf8" }}>
-              맘식
+              해줄게
             </h1>
             <p style={{ margin: "10px 0 0", opacity: 0.85 }}>
               월간 식단 · 장보기 · 재고 · 조리를
@@ -1773,9 +1924,24 @@ function MenuDetail({
             {recipe.name}
           </h1>
           <p className="lead">
-            {recipe.minutes}분 · {DIFFICULTY_LABEL[recipe.difficulty]} · 재료{" "}
+            {FOOD_TYPE_LABEL[recipe.foodType]} · {recipe.minutes}분 ·{" "}
+            {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.servings}인분 · 재료{" "}
             {prep.ready}/{prep.total}
           </p>
+          <p className="muted" style={{ margin: "6px 0 0" }}>
+            주재료 {recipe.mainIngredients.join(", ")}
+          </p>
+          <div className="chips" style={{ marginTop: 8 }}>
+            {recipe.allergyTags.length === 0 ? (
+              <span className="chip soft">알레르기 태그 없음</span>
+            ) : (
+              recipe.allergyTags.map((tag) => (
+                <span key={tag} className="chip warn">
+                  {tag}
+                </span>
+              ))
+            )}
+          </div>
         </div>
         <div className="card">
           <h2 className="h2">재료 · 준비 상태</h2>
@@ -1814,6 +1980,80 @@ function MenuDetail({
         </button>
       </div>
     </div>
+  );
+}
+
+function CatalogOverlay({
+  child,
+  foodType,
+  onClose,
+  onPickType,
+  onOpenRecipe,
+}: {
+  child: ChildProfile;
+  foodType?: string;
+  onClose: () => void;
+  onPickType: (foodType?: string) => void;
+  onOpenRecipe: (recipeId: string, slot: MealSlot) => void;
+}) {
+  const recipes = RECIPES.filter((recipe) => {
+    if (foodType && recipe.foodType !== foodType) return false;
+    if (recipe.allergyTags.some((tag) => child.allergies.includes(tag))) {
+      return false;
+    }
+    return true;
+  });
+  return (
+    <Overlay title="레시피 카탈로그" onClose={onClose}>
+      <p className="lead">
+        앱 안에 적어 둔 음식 유형과 레시피입니다. 외부 사이트에서 가져오지
+        않습니다.
+      </p>
+      <div className="chips" style={{ margin: "12px 0" }}>
+        <button
+          type="button"
+          className={!foodType ? "on" : ""}
+          onClick={() => onPickType(undefined)}
+        >
+          전체
+        </button>
+        {FOOD_TYPES.map((type) => (
+          <button
+            key={type.id}
+            type="button"
+            className={foodType === type.id ? "on" : ""}
+            onClick={() => onPickType(type.id)}
+          >
+            {type.name}
+          </button>
+        ))}
+      </div>
+      {child.allergies.length > 0 && (
+        <p className="muted" style={{ fontSize: "0.82rem" }}>
+          선택한 알레르기 제외: {child.allergies.join(", ")}
+        </p>
+      )}
+      <div className="stack gap-8">
+        {recipes.map((recipe) => (
+          <button
+            key={recipe.id}
+            type="button"
+            className="card"
+            style={{ textAlign: "left" }}
+            onClick={() => onOpenRecipe(recipe.id, recipe.slot)}
+          >
+            <strong>{recipe.name}</strong>
+            <div className="muted" style={{ fontSize: "0.82rem" }}>
+              {FOOD_TYPE_LABEL[recipe.foodType]} · 주재료{" "}
+              {recipe.mainIngredients.join(", ")} · {recipe.servings}인분 ·{" "}
+              {recipe.allergyTags.length
+                ? recipe.allergyTags.join(", ")
+                : "알레르기 태그 없음"}
+            </div>
+          </button>
+        ))}
+      </div>
+    </Overlay>
   );
 }
 

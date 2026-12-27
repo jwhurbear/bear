@@ -1,4 +1,4 @@
-import { INGREDIENT_ALLERGY, RECIPES, daysUntil, recipeById } from "./data";
+import { FOOD_TYPE_LABEL, INGREDIENT_ALLERGY, RECIPES, daysUntil, recipeById } from "./data";
 import type { ChildProfile, InventoryLot, MealSlot, PlanDay, Recipe } from "./types";
 
 export type ScoredRecipe = {
@@ -104,6 +104,11 @@ export function rankRecipes(
     if (recipe.minutes <= 15) {
       score += 6;
       reasons.push("빠른 조리");
+    }
+    const familyServings = child.servings ?? 3;
+    if (recipe.servings === familyServings) {
+      score += 4;
+      reasons.push(`${recipe.servings}인분 기준`);
     }
     if (recipe.difficulty === "easy") {
       score += 4;
@@ -376,6 +381,223 @@ export function regenerateDayKeepingLocks(
 
 export function recipesUsingIngredient(ingredientId: string): Recipe[] {
   return RECIPES.filter((r) => r.ingredients.some((i) => i.ingredientId === ingredientId));
+}
+
+export type CatalogRecommendation = ScoredRecipe & {
+  explanation: string;
+  avoidedAllergies: string[];
+  source: "rules" | "model";
+};
+
+function plannedRecipeIds(planDays: PlanDay[], fromDate: string, days = 7) {
+  const end = new Date(fromDate + "T12:00:00");
+  end.setDate(end.getDate() + days - 1);
+  const endIso = end.toISOString().slice(0, 10);
+  const ids: string[] = [];
+  for (const day of planDays) {
+    if (day.date < fromDate || day.date > endIso) continue;
+    for (const rid of Object.values(day.meals)) {
+      if (rid) ids.push(rid);
+    }
+  }
+  return ids;
+}
+
+function objectParticle(word: string) {
+  const last = word[word.length - 1];
+  if (!last) return `${word}를`;
+  const code = last.charCodeAt(0);
+  if (code < 0xac00 || code > 0xd7a3) return `${word}를`;
+  const jong = (code - 0xac00) % 28;
+  return jong === 0 ? `${word}를` : `${word}을`;
+}
+
+function ruleExplain(
+  scored: ScoredRecipe,
+  child: ChildProfile,
+  todayDinnerName: string | undefined,
+): string {
+  const allergyBit =
+    child.allergies.length > 0
+      ? `알레르기 ${child.allergies.join(", ")}는 빼고`
+      : "등록된 알레르기가 없어";
+  const fridgeBit =
+    scored.coverage >= 1
+      ? "냉장고 재료로 바로 만들 수 있고"
+      : `냉장고에 재료가 ${Math.round(scored.coverage * 100)}% 있고`;
+  const planBit = todayDinnerName
+    ? `오늘 식단의 ${withParticle(todayDinnerName, "와")} 겹치지 않게`
+    : "이번 주 식단과 맞춰";
+  return `${allergyBit} ${fridgeBit} ${planBit} 카탈로그에서 ${objectParticle(scored.recipe.name)} 골랐어요.`;
+}
+
+/**
+ * 카탈로그 + 현재 식단 + 냉장고 + 알레르기로 한 끼를 고릅니다.
+ * 모델 키가 없으면 규칙만 씁니다.
+ */
+export function recommendFromCatalog(
+  inventory: InventoryLot[],
+  child: ChildProfile,
+  planDays: PlanDay[],
+  today: string,
+): CatalogRecommendation | null {
+  const dinnerRanked = rankRecipes(inventory, child, "dinner");
+  const ranked = dinnerRanked.length > 0 ? dinnerRanked : rankRecipes(inventory, child);
+  if (ranked.length === 0) return null;
+
+  const todayPlan = planDays.find((d) => d.date === today);
+  const todayIds = new Set(
+    Object.values(todayPlan?.meals ?? {}).filter(Boolean) as string[],
+  );
+  const weekIds = plannedRecipeIds(planDays, today);
+  const weekCount = new Map<string, number>();
+  for (const id of weekIds) weekCount.set(id, (weekCount.get(id) ?? 0) + 1);
+  const todayDinner = todayPlan?.meals.dinner
+    ? recipeById[todayPlan.meals.dinner]
+    : undefined;
+
+  const rescored = ranked.map((row) => {
+    let score = row.score;
+    const reasons = [...row.reasons];
+    if (todayIds.has(row.recipe.id)) {
+      score -= 16;
+      reasons.push("오늘 식단에 이미 있음");
+    } else {
+      score += 8;
+      reasons.push("오늘 식단과 다른 메뉴");
+    }
+    const repeats = weekCount.get(row.recipe.id) ?? 0;
+    if (repeats >= 2) {
+      score -= repeats * 6;
+      reasons.push("이번 주 반복을 줄임");
+    }
+    if (todayDinner && row.recipe.foodType !== todayDinner.foodType) {
+      score += 6;
+      reasons.push(`${FOOD_TYPE_LABEL[row.recipe.foodType]}로 식단 다양화`);
+    }
+    const stockedMains = row.recipe.mainIngredients.filter((name) =>
+      row.recipe.ingredients.some(
+        (ing) =>
+          ing.name === name &&
+          inventory.some((lot) => lot.ingredientId === ing.ingredientId && lot.qty > 0),
+      ),
+    );
+    if (stockedMains.length > 0) {
+      score += stockedMains.length * 7;
+      reasons.push(`주재료 ${stockedMains.join(", ")} 보유`);
+    }
+    if (row.recipe.slot === "dinner") {
+      score += 12;
+      reasons.push("저녁 카탈로그");
+    }
+    return { ...row, score, reasons };
+  });
+
+  rescored.sort((a, b) => b.score - a.score);
+  const top = rescored[0];
+  if (!top) return null;
+  if (child.allergies.some((a) => top.recipe.allergyTags.includes(a))) {
+    return null;
+  }
+  return {
+    ...top,
+    avoidedAllergies: [...child.allergies],
+    source: "rules",
+    explanation: ruleExplain(top, child, todayDinner?.name),
+  };
+}
+
+function modelKey() {
+  const key = import.meta.env.VITE_RECIPE_RANK_KEY;
+  return typeof key === "string" && key.trim() ? key.trim() : "";
+}
+
+/**
+ * 모델 키가 있으면 카탈로그 후보만 다시 고르거나 설명을 다듬습니다.
+ * 외부 레시피 페이지는 요청하지 않습니다.
+ */
+export async function recommendFromCatalogMaybeModel(
+  inventory: InventoryLot[],
+  child: ChildProfile,
+  planDays: PlanDay[],
+  today: string,
+): Promise<CatalogRecommendation | null> {
+  const fallback = recommendFromCatalog(inventory, child, planDays, today);
+  const key = modelKey();
+  if (!fallback || !key) return fallback;
+
+  const pool = rankRecipes(inventory, child)
+    .filter((row) => !child.allergies.some((a) => row.recipe.allergyTags.includes(a)))
+    .slice(0, 8)
+    .map((row) => ({
+      id: row.recipe.id,
+      name: row.recipe.name,
+      foodType: FOOD_TYPE_LABEL[row.recipe.foodType],
+      mainIngredients: row.recipe.mainIngredients,
+      allergyTags: row.recipe.allergyTags,
+      servings: row.recipe.servings,
+      coverage: row.coverage,
+    }));
+
+  try {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "gpt-4o-mini",
+        temperature: 0,
+        messages: [
+          {
+            role: "system",
+            content:
+              "You rank only the given catalog recipes. Reply with JSON {\"id\":\"...\",\"explanation\":\"...\"}. Never invent recipes or URLs.",
+          },
+          {
+            role: "user",
+            content: JSON.stringify({
+              allergies: child.allergies,
+              servings: child.servings ?? 3,
+              todayPlan: planDays.find((d) => d.date === today)?.meals ?? {},
+              fridge: inventory.map((l) => ({
+                name: l.name,
+                qty: l.qty,
+                unit: l.unit,
+              })),
+              catalog: pool,
+              fallbackId: fallback.recipe.id,
+            }),
+          },
+        ],
+      }),
+    });
+    if (!res.ok) return fallback;
+    const json = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+    };
+    const content = json.choices?.[0]?.message?.content ?? "";
+    const parsed = JSON.parse(content) as { id?: string; explanation?: string };
+    const picked = pool.find((p) => p.id === parsed.id);
+    const scored = rankRecipes(inventory, child).find((s) => s.recipe.id === picked?.id);
+    if (!picked || !scored) return fallback;
+    if (child.allergies.some((a) => scored.recipe.allergyTags.includes(a))) {
+      return fallback;
+    }
+    return {
+      ...scored,
+      reasons: [...scored.reasons, "모델이 카탈로그 안에서 순위를 다시 봄"],
+      avoidedAllergies: [...child.allergies],
+      source: "model",
+      explanation:
+        typeof parsed.explanation === "string" && parsed.explanation.trim()
+          ? parsed.explanation.trim()
+          : fallback.explanation,
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 export function explainSwap(fromId: string, toId: string, inventory: InventoryLot[]): string[] {
