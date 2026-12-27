@@ -1,4 +1,4 @@
-import { emptyStore } from "./seed.js";
+import { emptyStore, migrateStore } from "./seed.js";
 
 const KEY = "time-scheduler-v1";
 
@@ -40,11 +40,14 @@ export function loadStore() {
       saveStore(seeded);
       return seeded;
     }
-    return {
+    const migrated = migrateStore({
       version: 1,
+      seedRevision: parsed.seedRevision || 1,
       blocks: parsed.blocks.filter(isBlock),
       events: parsed.events.filter(isEvent),
-    };
+    });
+    if (migrated.seedRevision !== parsed.seedRevision) saveStore(migrated);
+    return migrated;
   } catch {
     const seeded = emptyStore();
     saveStore(seeded);
@@ -57,6 +60,7 @@ export function saveStore(store) {
     KEY,
     JSON.stringify({
       version: 1,
+      seedRevision: store.seedRevision || 2,
       blocks: store.blocks,
       events: store.events,
     }),

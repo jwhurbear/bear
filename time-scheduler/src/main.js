@@ -3,7 +3,7 @@ import {
   WEEKDAYS,
   WEEKDAYS_SHORT,
   addDays,
-  formatRangeKo,
+  formatItemRange,
   minutesFromTime,
   monthGrid,
   monthLabel,
@@ -82,6 +82,7 @@ function openEditor(partial) {
     date: partial.date || toISODate(state.cursor),
     start: partial.start || "09:00",
     end: partial.end || "10:00",
+    endUnknown: Boolean(partial.endUnknown),
     error: "",
     confirmDelete: false,
   };
@@ -126,7 +127,8 @@ function saveEditor(form) {
   }
 
   if (kind === "block") {
-    const payload = { weekday, start, end: end === "24:00" ? "24:00" : end, title, notes, type };
+    const endUnknown = Boolean(editor.endUnknown) && start === editor.start && end === editor.end;
+    const payload = { weekday, start, end: end === "24:00" ? "24:00" : end, title, notes, type, endUnknown };
     if (editor.id && editor.kind === "block") {
       state.store.blocks = state.store.blocks.map((b) => (b.id === editor.id ? { ...b, ...payload } : b));
     } else {
@@ -271,7 +273,7 @@ function renderDayColumn(date, hourPx, compact) {
     const title = document.createElement("strong");
     title.textContent = item.title;
     const meta = document.createElement("span");
-    meta.textContent = compact ? item.start : formatRangeKo(item.start, item.end);
+    meta.textContent = formatItemRange(item);
     btn.append(title, meta);
     if (item.kind === "event") {
       const tag = document.createElement("em");
@@ -380,7 +382,7 @@ function renderMobileDay() {
       const t = document.createElement("strong");
       t.textContent = item.title;
       const m = document.createElement("span");
-      m.textContent = `${item.kind === "block" ? "매주" : "일정"} · ${formatRangeKo(item.start, item.end)}`;
+      m.textContent = `${item.kind === "block" ? "매주" : "일정"} · ${formatItemRange(item)}`;
       row.append(t, m);
       row.addEventListener("click", () => openEditor(item));
       list.append(row);
@@ -466,7 +468,7 @@ function renderWeekAgenda() {
         const t = document.createElement("strong");
         t.textContent = item.title;
         const m = document.createElement("span");
-        m.textContent = `${item.kind === "block" ? "매주 반복" : "이번만"} · ${formatRangeKo(item.start, item.end)}${item.notes ? ` · ${item.notes}` : ""}`;
+        m.textContent = `${item.kind === "block" ? "매주 반복" : "이번만"} · ${formatItemRange(item)}${item.notes ? ` · ${item.notes}` : ""}`;
         row.append(t, m);
         row.addEventListener("click", () => openEditor(item));
         section.append(row);
@@ -538,6 +540,13 @@ function renderEditor() {
   times.append(fieldInput("시작", "start", "time", editor.start === "24:00" ? "00:00" : editor.start));
   times.append(fieldInput("종료", "end", "time", editor.end === "24:00" ? "00:00" : editor.end));
   dialog.append(times);
+
+  if (editor.endUnknown) {
+    const unknown = document.createElement("p");
+    unknown.className = "hint";
+    unknown.textContent = "끝나는 시각은 사진에 ? 로만 적혀 있어 읽을 수 없습니다. 아래 종료 시각은 그린 칸의 아래쪽입니다.";
+    dialog.append(unknown);
+  }
 
   dialog.append(fieldArea("메모", "notes", editor.notes));
 

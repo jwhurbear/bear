@@ -60,6 +60,21 @@ export function formatRangeKo(start, end) {
   return `${formatTimeKo(start)} – ${formatTimeKo(end)}`;
 }
 
+export function formatClock(hhmm) {
+  if (hhmm === "24:00") return "12:00";
+  const mins = minutesFromTime(hhmm);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return m ? `${hour12}:${pad(m)}` : `${hour12}:00`;
+}
+
+export function formatItemRange(item) {
+  const start = formatClock(item.start);
+  if (item.endUnknown) return `${start} – ?`;
+  return `${start} – ${formatClock(item.end)}`;
+}
+
 export function monthLabel(date) {
   return `${date.getFullYear()}년 ${date.getMonth() + 1}월`;
 }
