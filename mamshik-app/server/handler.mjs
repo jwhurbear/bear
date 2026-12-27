@@ -48,11 +48,22 @@ async function readJson(request) {
   return JSON.parse(text);
 }
 
+function resolvePath(url) {
+  let path = url.pathname.replace(/\/+$/, "") || "/";
+  const p1 = url.searchParams.get("p1");
+  const p2 = url.searchParams.get("p2");
+  const p3 = url.searchParams.get("p3");
+  if (path === "/api/nested" && p1) {
+    path = ["/api", p1, p2, p3].filter((part) => part != null && part !== "").join("/");
+  }
+  return path;
+}
+
 export async function handleApi(request) {
   const url = new URL(request.url);
-  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const path = resolvePath(url);
   try {
-    if (request.method === "GET" && path === "/api/gov-recipes") {
+    if (request.method === "GET" && path === "/api/gov-recipes" && !url.searchParams.get("seq")) {
       const catalog = await getGovCatalog();
       const allergies = (url.searchParams.get("allergies") ?? "")
         .split(",")
@@ -88,7 +99,11 @@ export async function handleApi(request) {
       });
     }
 
-    const govOne = path.match(/^\/api\/gov-recipes\/([^/]+)$/);
+    const govOne =
+      path.match(/^\/api\/gov-recipes\/([^/]+)$/) ||
+      (path === "/api/gov-recipes" && url.searchParams.get("seq")
+        ? [null, url.searchParams.get("seq")]
+        : null);
     if (request.method === "GET" && govOne) {
       const catalog = await getGovCatalog();
       const recipe = catalog.recipes.find(
@@ -98,7 +113,7 @@ export async function handleApi(request) {
       return json(200, { status: publicGovStatus(catalog), recipe });
     }
 
-    if (request.method === "GET" && path === "/api/shared-recipes") {
+    if (request.method === "GET" && path === "/api/shared-recipes" && !url.searchParams.get("id")) {
       const allergies = (url.searchParams.get("allergies") ?? "")
         .split(",")
         .map((s) => s.trim())
@@ -122,14 +137,22 @@ export async function handleApi(request) {
       return json(201, { recipe: created });
     }
 
-    const sharedOne = path.match(/^\/api\/shared-recipes\/([^/]+)$/);
+    const sharedOne =
+      path.match(/^\/api\/shared-recipes\/([^/]+)$/) ||
+      (path === "/api/shared-recipes" && url.searchParams.get("id")
+        ? [null, url.searchParams.get("id")]
+        : null);
     if (request.method === "GET" && sharedOne) {
       const recipe = await getSharedRecipe(sharedOne[1]);
       if (!recipe) return json(404, { error: "레시피를 찾지 못했어요" });
       return json(200, { recipe });
     }
 
-    const sharedPhoto = path.match(/^\/api\/shared-recipes\/([^/]+)\/photo$/);
+    const sharedPhoto =
+      path.match(/^\/api\/shared-recipes\/([^/]+)\/photo$/) ||
+      (path === "/api/shared-photo" && url.searchParams.get("id")
+        ? [null, url.searchParams.get("id")]
+        : null);
     if (request.method === "GET" && sharedPhoto) {
       const photo = await getSharedPhoto(sharedPhoto[1]);
       if (!photo) return json(404, { error: "사진이 없어요" });
@@ -142,7 +165,11 @@ export async function handleApi(request) {
       });
     }
 
-    const sharedComments = path.match(/^\/api\/shared-recipes\/([^/]+)\/comments$/);
+    const sharedComments =
+      path.match(/^\/api\/shared-recipes\/([^/]+)\/comments$/) ||
+      (path === "/api/shared-comments" && url.searchParams.get("id")
+        ? [null, url.searchParams.get("id")]
+        : null);
     if (request.method === "POST" && sharedComments) {
       if (!allowWrite(request)) return json(429, { error: "잠시 뒤에 다시 올려 주세요" });
       const recipe = await addSharedComment(sharedComments[1], await readJson(request));

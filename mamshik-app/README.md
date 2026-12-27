@@ -19,7 +19,7 @@ npm start
 
 로컬 저장 키: `mamshik-mvp-v4-loop`
 
-게시 호스트는 Vite 정적 빌드만 올리면 `/api/*`를 처리하지 않습니다. `api/[...path].mjs`가 같은 서버 핸들러로 `/api/gov-recipes`와 `/api/shared-recipes`를 JSON으로 응답합니다. COOKRCP01 인증키는 서버의 `FOODSAFETY_API_KEY`만 읽고, 키가 없으면 공개 샘플을 씁니다.
+게시 호스트는 Vite 정적 빌드만 올리면 `/api/*`를 처리하지 않습니다. `api/` 함수와 `vercel.json` 재작성이 같은 서버 핸들러로 목록과 중첩 경로를 JSON으로 응답합니다. 대상은 `/api/gov-recipes`, `/api/gov-recipes/:seq`, `/api/shared-recipes`, `/api/shared-recipes/:id`, `/api/shared-recipes/:id/photo`, `/api/shared-recipes/:id/comments`입니다. COOKRCP01 인증키는 서버의 `FOODSAFETY_API_KEY`만 읽고, 키가 없으면 공개 샘플을 씁니다.
 
 ## 포함 화면
 
