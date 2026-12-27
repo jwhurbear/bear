@@ -109,8 +109,14 @@ export function cookKey(date: string, slot: MealSlot) {
 }
 
 export function recipeAllowed(recipe: Recipe, child: ChildProfile) {
+  if (recipe.allergyUncertain && child.allergies.length > 0) return false;
   if (recipe.allergyTags.some((t) => child.allergies.includes(t))) return false;
   const blocked = new Set([...child.allergies, ...child.picky]);
+  if (recipe.ingredientsText) {
+    for (const name of blocked) {
+      if (name && recipe.ingredientsText.includes(name)) return false;
+    }
+  }
   for (const ing of recipe.ingredients) {
     if (blocked.has(ing.name)) return false;
     const tag = INGREDIENT_ALLERGY[ing.ingredientId];
@@ -203,7 +209,7 @@ export function planHasBlockedRecipe(
       const rid = day.meals[slot];
       if (!rid) continue;
       const recipe = recipeById[rid];
-      if (recipe && !recipeAllowed(recipe, child)) return true;
+      if (!recipe || !recipe.govSeq || !recipeAllowed(recipe, child)) return true;
     }
   }
   return false;

@@ -83,20 +83,25 @@ export async function handleApi(request) {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      const full = url.searchParams.get("plan") === "1";
       const recipes = catalog.recipes
         .filter((recipe) => !recipeConflicts(recipe, allergies))
-        .map((recipe) => ({
-          id: recipe.id,
-          seq: recipe.seq,
-          name: recipe.name,
-          method: recipe.method,
-          dishType: recipe.dishType,
-          calories: recipe.calories,
-          imageUrl: recipe.imageSmallUrl || recipe.imageUrl,
-          source: recipe.source,
-          allergyTags: recipe.allergyTags,
-          allergyUncertain: recipe.allergyUncertain,
-        }));
+        .map((recipe) =>
+          full
+            ? recipe
+            : {
+                id: recipe.id,
+                seq: recipe.seq,
+                name: recipe.name,
+                method: recipe.method,
+                dishType: recipe.dishType,
+                calories: recipe.calories,
+                imageUrl: recipe.imageSmallUrl || recipe.imageUrl,
+                source: recipe.source,
+                allergyTags: recipe.allergyTags,
+                allergyUncertain: recipe.allergyUncertain,
+              },
+        );
       return json(200, { status: publicGovStatus(catalog), recipes });
     }
 

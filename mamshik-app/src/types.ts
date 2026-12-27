@@ -69,7 +69,19 @@ export type Recipe = {
   nutritionNote: string;
   imageUrl: string;
   imageCredit: string;
-  imageLicense: "Unsplash";
+  imageLicense: string;
+  /** COOKRCP01 순번. 식단 기본 메뉴는 이 값이 있는 정부 레시피만 씁니다. */
+  govSeq?: string;
+  source?: string;
+  sourceService?: string;
+  ingredientsText?: string;
+  stepDetails?: { text: string; imageUrl: string }[];
+  tip?: string;
+  allergyUncertain?: boolean;
+  /** 이 레시피를 넣을 수 있는 끼니. 없으면 slot 하나만 봅니다. */
+  slots?: CoreMealSlot[];
+  method?: string;
+  dishType?: string;
 };
 
 export type PlanDay = {

@@ -1,5 +1,13 @@
-import { FOOD_TYPE_LABEL, INGREDIENT_ALLERGY, RECIPES, daysUntil, recipeById } from "./data";
-import type { ChildProfile, InventoryLot, MealSlot, PlanDay, Recipe } from "./types";
+import { FOOD_TYPE_LABEL, INGREDIENT_ALLERGY, daysUntil, recipeById } from "./data";
+import { registeredMealRecipes } from "./govPlan";
+import type {
+  ChildProfile,
+  CoreMealSlot,
+  InventoryLot,
+  MealSlot,
+  PlanDay,
+  Recipe,
+} from "./types";
 
 export type ScoredRecipe = {
   recipe: Recipe;
@@ -50,9 +58,19 @@ export function rankRecipes(
   const blocked = blockedNames(child);
   const scored: ScoredRecipe[] = [];
 
-  for (const recipe of RECIPES) {
-    if (preferredSlot && recipe.slot !== preferredSlot) continue;
+  for (const recipe of registeredMealRecipes()) {
+    if (preferredSlot) {
+      const slots = recipe.slots?.length ? recipe.slots : [recipe.slot];
+      if (!slots.includes(preferredSlot as (typeof slots)[number])) continue;
+    }
+    if (recipe.allergyUncertain && child.allergies.length > 0) continue;
     if (recipe.allergyTags.some((t) => child.allergies.includes(t))) continue;
+    if (recipe.ingredientsText) {
+      const blockedHit = [...blocked].some((name) =>
+        recipe.ingredientsText?.includes(name),
+      );
+      if (blockedHit) continue;
+    }
     if (recipe.ingredients.some((i) => blocked.has(i.name))) continue;
     if (
       recipe.ingredients.some((i) => {
@@ -75,7 +93,8 @@ export function rankRecipes(
         missing.push(ing.name);
       }
     }
-    const coverage = covered / recipe.ingredients.length;
+    const coverage =
+      recipe.ingredients.length > 0 ? covered / recipe.ingredients.length : 0;
     const reasons: string[] = [];
     let score = coverage * 40;
     if (soonHits > 0) {
@@ -89,7 +108,11 @@ export function rankRecipes(
       score += 12;
       reasons.push(`재료 ${Math.round(coverage * 100)}% 보유`);
     }
-    if (preferredSlot && recipe.slot === preferredSlot) {
+    if (
+      preferredSlot &&
+      (recipe.slots?.includes(preferredSlot as CoreMealSlot) ||
+        recipe.slot === preferredSlot)
+    ) {
       score += 10;
       reasons.push(
         preferredSlot === "snack"
@@ -101,9 +124,13 @@ export function rankRecipes(
               : "저녁 맞춤",
       );
     }
-    if (recipe.minutes <= 15) {
+    if (recipe.minutes > 0 && recipe.minutes <= 15) {
       score += 6;
       reasons.push("빠른 조리");
+    }
+    if (/볶음밥|덮밥|비빔밥|주먹밥|김밥|죽|찌개|미역국|된장|불고기|카레|리조또|오므라이스|샌드위치|칼국수|수제비|떡국|국밥/.test(recipe.name)) {
+      score += 16;
+      reasons.push("집에서 내는 한 끼");
     }
     const familyServings = child.servings ?? 3;
     if (recipe.servings === familyServings) {
@@ -376,7 +403,9 @@ export function regenerateDayKeepingLocks(
 }
 
 export function recipesUsingIngredient(ingredientId: string): Recipe[] {
-  return RECIPES.filter((r) => r.ingredients.some((i) => i.ingredientId === ingredientId));
+  return registeredMealRecipes().filter((r) =>
+    r.ingredients.some((i) => i.ingredientId === ingredientId),
+  );
 }
 
 export type CatalogRecommendation = ScoredRecipe & {
@@ -482,7 +511,10 @@ export function recommendFromCatalog(
       score += stockedMains.length * 7;
       reasons.push(`주재료 ${stockedMains.join(", ")} 보유`);
     }
-    if (row.recipe.slot === preferredSlot) {
+    if (
+      row.recipe.slots?.includes(preferredSlot as CoreMealSlot) ||
+      row.recipe.slot === preferredSlot
+    ) {
       score += 12;
       reasons.push(
         preferredSlot === "breakfast"

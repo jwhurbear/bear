@@ -1,4 +1,5 @@
 import { WRITTEN_RECIPES, withCatalogMeta } from "./catalog";
+import { lookupMealRecipe } from "./govPlan";
 import type {
   ChildProfile,
   InventoryLot,
@@ -379,7 +380,19 @@ export const RECIPES: Recipe[] = [
   ...WRITTEN_RECIPES,
 ];
 
-export const recipeById = Object.fromEntries(RECIPES.map((r) => [r.id, r]));
+const APP_RECIPE_BY_ID: Record<string, Recipe> = Object.fromEntries(
+  RECIPES.map((r) => [r.id, r]),
+);
+
+export const recipeById: Record<string, Recipe> = new Proxy(APP_RECIPE_BY_ID, {
+  get(target, prop, receiver) {
+    if (typeof prop === "string") {
+      const gov = lookupMealRecipe(prop);
+      if (gov) return gov;
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});
 
 export {
   FOOD_TYPES,
