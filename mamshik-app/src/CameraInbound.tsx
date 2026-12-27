@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { STORAGE_LABEL } from "./data";
 import {
   applyProductName,
@@ -25,12 +25,30 @@ export function CameraInbound({
   const streamRef = useRef<MediaStream | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraReady, setCameraReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<InboundDraft | null>(
     mode === "manual" ? emptyDraft({ method: "직접 입력", message: "상품 정보를 입력한 뒤 저장하세요." }) : null,
   );
 
   const live = mode === "camera" && !draft && !busy && !preview;
+  const capturing = live;
+
+  const attachStream = useCallback((video: HTMLVideoElement, stream: MediaStream) => {
+    if (video.srcObject !== stream) video.srcObject = stream;
+    void video.play().catch(() => {
+      setCameraReady(false);
+      setCameraError("카메라 화면을 재생하지 못했어요. 사진을 올려 주세요.");
+    });
+  }, []);
+
+  const setVideoNode = useCallback(
+    (node: HTMLVideoElement | null) => {
+      videoRef.current = node;
+      if (node && streamRef.current) attachStream(node, streamRef.current);
+    },
+    [attachStream],
+  );
 
   useEffect(() => {
     if (!live) return;
@@ -42,7 +60,11 @@ export function CameraInbound({
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" } },
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
           audio: false,
         });
         if (cancelled) {
@@ -50,12 +72,10 @@ export function CameraInbound({
           return;
         }
         streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => undefined);
-        }
+        if (videoRef.current) attachStream(videoRef.current, stream);
       } catch {
-        setCameraError("카메라를 열 수 없어요. 사진을 올리거나 촬영을 다시 시도해 주세요.");
+        setCameraReady(false);
+        setCameraError("카메라를 열 수 없어요. 사진을 올려 주세요.");
       }
     };
     void start();
@@ -64,7 +84,7 @@ export function CameraInbound({
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     };
-  }, [live]);
+  }, [attachStream, live]);
 
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -99,6 +119,7 @@ export function CameraInbound({
   const capture = async () => {
     const video = videoRef.current;
     if (!video || video.videoWidth === 0) {
+      setCameraReady(false);
       setCameraError("카메라 화면이 아직 준비되지 않았어요. 사진을 올려 주세요.");
       return;
     }
@@ -139,34 +160,58 @@ export function CameraInbound({
   return (
     <Overlay
       title={mode === "manual" ? "식재료 입고" : "식재료 촬영 등록"}
+      capture={capturing}
       onClose={() => {
         stopCamera();
         onClose();
       }}
     >
       {mode === "camera" && !draft && !busy && (
-        <>
-          <p className="lead">포장지, 바코드, 식재료 사진을 찍거나 올려 주세요.</p>
+        <div className="camera-capture">
+          <p className="lead camera-capture-lead">포장지, 바코드, 식재료를 프레임 안에 맞춰 주세요.</p>
           <div className="camera-stage">
             {preview ? (
               <img src={preview} alt="촬영한 식재료" />
+            ) : cameraError ? null : (
+              <video
+                ref={setVideoNode}
+                playsInline
+                muted
+                autoPlay
+                onLoadedData={() => setCameraReady(true)}
+                onPlaying={() => setCameraReady(true)}
+              />
+            )}
+            {cameraError ? (
+              <div className="camera-fallback" role="status">
+                <strong>카메라를 시작할 수 없어요</strong>
+                <p>{cameraError}</p>
+                <p>아래 사진 올리기로 포장 사진을 넣을 수 있어요.</p>
+              </div>
             ) : (
-              <video ref={videoRef} playsInline muted autoPlay />
+              <div className="camera-frame" aria-hidden="true">
+                <span className="camera-frame-corner tl" />
+                <span className="camera-frame-corner tr" />
+                <span className="camera-frame-corner bl" />
+                <span className="camera-frame-corner br" />
+                <span className="camera-frame-hint">
+                  {cameraReady ? "포장 · 바코드 · 식재료" : "카메라 준비 중"}
+                </span>
+              </div>
             )}
           </div>
-          {cameraError && <p className="muted">{cameraError}</p>}
-          <p className="muted camera-help">
-            로컬 인식은 바코드와 포장 글자를 읽습니다. 농산물은 종류만 읽고, 무게와
-            날짜는 직접 입력합니다. 비전 API 키는 쓰지 않습니다.
-          </p>
-          <div className="row gap-8" style={{ marginTop: 12 }}>
-            <button className="btn btn-primary" type="button" style={{ flex: 1 }} onClick={() => void capture()}>
+          <div className="camera-actions">
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={!cameraReady || Boolean(cameraError)}
+              onClick={() => void capture()}
+            >
               촬영
             </button>
             <button
               className="btn btn-secondary"
               type="button"
-              style={{ flex: 1 }}
               onClick={() => fileRef.current?.click()}
             >
               사진 올리기
@@ -180,7 +225,7 @@ export function CameraInbound({
             hidden
             onChange={(e) => onFile(e.target.files?.[0])}
           />
-        </>
+        </div>
       )}
 
       {busy && (
@@ -205,6 +250,8 @@ export function CameraInbound({
                   setDraft(null);
                   setPreview(null);
                   setBusy(false);
+                  setCameraError(null);
+                  setCameraReady(false);
                 }
               : undefined
           }
@@ -364,20 +411,22 @@ function Overlay({
   title,
   onClose,
   children,
+  capture = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  capture?: boolean;
 }) {
   return (
-    <div className="overlay">
+    <div className={`overlay${capture ? " overlay-capture" : ""}`}>
       <div className="topbar">
         <button className="btn btn-secondary btn-sm" type="button" onClick={onClose}>
           닫기
         </button>
         <strong>{title}</strong>
       </div>
-      <div className="overlay-body">{children}</div>
+      <div className={`overlay-body${capture ? " overlay-body-capture" : ""}`}>{children}</div>
     </div>
   );
 }
