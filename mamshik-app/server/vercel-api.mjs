@@ -63,37 +63,27 @@ function rewrittenPath(pathname, url) {
   return pathname;
 }
 
+function safeHeaderPath(pathname) {
+  if (!usableApiPath(pathname)) return "";
+  const parts = pathname.split("/").filter(Boolean);
+  if (parts[0] !== "api") return "";
+  if (parts.slice(1).some((part) => !pathToken(part) && !part.includes("["))) return "";
+  return pathname;
+}
+
 export function apiRequest(request) {
   const url = new URL(request.url);
-  const headerPaths = [
-    request.headers.get("x-invoke-path"),
-    request.headers.get("x-forwarded-uri"),
-    request.headers.get("x-matched-path"),
-    request.headers.get("x-vercel-original-path"),
-  ]
-    .map((value) => pathFromHeader(value, url.origin))
-    .filter(Boolean);
-
-  const requestPath = usableApiPath(url.pathname)
+  // A usable request URL is the route. Client path headers must not replace it.
+  const pathname = usableApiPath(url.pathname)
     ? url.pathname
-    : headerPaths.find(usableApiPath) || url.pathname;
-  const headerNested = headerPaths.find(
-    (path) =>
-      /^\/api\/gov-recipes\/[^/]+$/.test(path) ||
-      /^\/api\/shared-recipes\/[^/]+$/.test(path) ||
-      /^\/api\/shared-recipes\/[^/]+\/(photo|comments)$/.test(path),
-  );
-  const pathname =
-    headerNested &&
-    (requestPath === "/api/gov-recipes" ||
-      requestPath === "/api/gov-recipe" ||
-      requestPath === "/api/shared-recipes" ||
-      requestPath === "/api/shared-recipe" ||
-      requestPath === "/api/shared-photo" ||
-      requestPath === "/api/shared-comments" ||
-      requestPath === "/api/nested")
-      ? headerNested
-      : requestPath;
+    : [
+        request.headers.get("x-invoke-path"),
+        request.headers.get("x-forwarded-uri"),
+        request.headers.get("x-matched-path"),
+        request.headers.get("x-vercel-original-path"),
+      ]
+        .map((value) => safeHeaderPath(pathFromHeader(value, url.origin)))
+        .find(Boolean) || url.pathname;
   const nextPath = rewrittenPath(pathname, url);
   if (nextPath === url.pathname) return request;
   const next = new URL(nextPath, url.origin);
