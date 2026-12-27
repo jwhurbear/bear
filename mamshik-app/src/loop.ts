@@ -55,12 +55,27 @@ export function alignPlanToMeals(
   });
 }
 
+export function isWeekendIso(date: string) {
+  const day = new Date(date + "T12:00:00").getDay();
+  return day === 0 || day === 6;
+}
+
+export function lunchIsSchoolMeal(child: ChildProfile, date: string) {
+  return child.lunchAtSchool && !isWeekendIso(date);
+}
+
 export function planNeedsMealFill(
   planDays: PlanDay[],
-  plannedMeals?: readonly string[],
+  plannedMeals: readonly string[] | undefined,
+  child: ChildProfile,
 ) {
   const allowed = normalizePlannedMeals(plannedMeals);
-  return planDays.some((day) => allowed.some((slot) => !day.meals[slot]));
+  return planDays.some((day) =>
+    allowed.some((slot) => {
+      if (slot === "lunch" && lunchIsSchoolMeal(child, day.date)) return false;
+      return !day.meals[slot];
+    }),
+  );
 }
 
 export const BASE_SERVINGS = 3;
@@ -161,9 +176,10 @@ export function generateMonthlyPlan(
   inventory: InventoryLot[],
   fromDate = todayIso(),
   plannedMeals: readonly string[] = DEFAULT_PLANNED_MEALS,
+  current: PlanDay[] = monthSkeleton(),
 ): PlanDay[] {
   return rebuildPlanFromStock(
-    monthSkeleton(),
+    current,
     inventory,
     child,
     fromDate,

@@ -326,7 +326,8 @@ export function rebuildPlanFromStock(
       bi++;
     }
 
-    if (!wanted.has("lunch")) {
+    const weekend = [0, 6].includes(new Date(day.date + "T12:00:00").getDay());
+    if (!wanted.has("lunch") || (child.lunchAtSchool && !weekend)) {
       delete meals.lunch;
     } else if (!locked.lunch) {
       const lunch = pickDiverse(lunchPool, li++, usedToday, recentLunch);

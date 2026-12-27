@@ -1,7 +1,8 @@
 import { jsPDF } from "jspdf";
 import { recipeById, SCHOOL_LEVEL_LABEL, SLOT_LABEL } from "./data";
 import { normalizePlannedMeals } from "./loop";
-import type { AppData, CoreMealSlot, PlanDay } from "./types";
+import { lunchIsSchoolMeal } from "./loop";
+import type { AppData, ChildProfile, CoreMealSlot, PlanDay } from "./types";
 
 const FONT_FILE = "NanumGothic-Regular.ttf";
 const FONT_NAME = "NanumGothic";
@@ -47,12 +48,19 @@ function isoFromParts(year: number, monthIndex: number, day: number) {
   return `${year}-${m}-${d}`;
 }
 
-function mealLines(day: PlanDay | undefined, plannedMeals: CoreMealSlot[]) {
+function mealLines(
+  day: PlanDay | undefined,
+  plannedMeals: CoreMealSlot[],
+  child: ChildProfile,
+) {
   if (!day) return [];
   return plannedMeals.map((slot) => {
+    const label = SLOT_LABEL[slot];
+    if (slot === "lunch" && lunchIsSchoolMeal(child, day.date)) {
+      return `${label} 급식`;
+    }
     const id = day.meals[slot];
     const name = id ? recipeById[id]?.name : "";
-    const label = SLOT_LABEL[slot];
     return name ? `${label} ${name}` : `${label} 없음`;
   });
 }
@@ -231,7 +239,7 @@ export async function buildMonthlyPlanPdf(data: AppData): Promise<Blob> {
         else doc.setTextColor(26, 23, 20);
         doc.text(String(dayNum), x + 1.6, y + 4.4);
 
-        const lines = mealLines(planDay, plannedMeals);
+        const lines = mealLines(planDay, plannedMeals, data.child);
         if (lines.length > 0) {
           doc.setTextColor(26, 23, 20);
           doc.setFontSize(menuSize);

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { CameraInbound } from "./CameraInbound";
 import { CatalogOverlay } from "./ShareCatalog";
 import {
@@ -100,7 +100,7 @@ function normalizeData(raw: AppData): AppData {
     planDays.length < 28 ||
     !planCoversToday(planDays) ||
     planHasBlockedRecipe(planDays, child, plannedMeals) ||
-    planNeedsMealFill(planDays, plannedMeals)
+    planNeedsMealFill(planDays, plannedMeals, child)
   ) {
     nextInventory = restoreAllCooks(nextInventory, cookedMeals);
     cookedMeals = [];
@@ -172,6 +172,7 @@ function freshData(): AppData {
 
 export default function App() {
   const [data, setData] = useState<AppData>(() => loadData() ?? freshData());
+  const dataRef = useRef(data);
   const [tab, setTab] = useState<TabId>("today");
   const [onStep, setOnStep] = useState(0);
   const [selectedDate, setSelectedDate] = useState(todayIso());
@@ -194,7 +195,7 @@ export default function App() {
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const persist = (next: AppData) => {
+  const cleanData = (next: AppData): AppData => {
     const shopChecked = pruneShopChecked(
       next.shopChecked,
       shoppingList(
@@ -207,7 +208,12 @@ export default function App() {
         next.plannedMeals,
       ),
     );
-    const cleaned = { ...next, shopChecked };
+    return { ...next, shopChecked };
+  };
+
+  const persist = (next: AppData) => {
+    const cleaned = cleanData(next);
+    dataRef.current = cleaned;
     setData(cleaned);
     saveData(cleaned);
   };
@@ -359,25 +365,38 @@ export default function App() {
     persist({ ...data, child });
   };
 
-  const applyPlannedMeals = (nextSlots: CoreMealSlot[]) => {
-    const nextMeals = normalizePlannedMeals(nextSlots);
-    const inventory = restoreAllCooks(data.inventory, data.cookedMeals);
-    const planDays = generateMonthlyPlan(
-      data.child,
-      inventory,
-      todayIso(),
-      nextMeals,
+  const applyPlannedMeals = (
+    resolve: CoreMealSlot[] | ((current: CoreMealSlot[]) => CoreMealSlot[]),
+  ) => {
+    const prev = dataRef.current;
+    const current = normalizePlannedMeals(prev.plannedMeals);
+    const nextMeals = normalizePlannedMeals(
+      typeof resolve === "function" ? resolve(current) : resolve,
+    );
+    if (nextMeals.join("|") === current.join("|")) return;
+    const removed = current.filter((slot) => !nextMeals.includes(slot));
+    const dropped = prev.cookedMeals.filter(
+      (cook) => cook.slot === "snack" || removed.includes(cook.slot as CoreMealSlot),
+    );
+    const inventory =
+      dropped.length > 0 ? restoreAllCooks(prev.inventory, dropped) : prev.inventory;
+    const cookedMeals = prev.cookedMeals.filter(
+      (cook) => cook.slot !== "snack" && nextMeals.includes(cook.slot as CoreMealSlot),
     );
     persist({
-      ...data,
+      ...prev,
       inventory,
+      cookedMeals,
       plannedMeals: nextMeals,
-      planDays,
-      shopChecked: [],
-      cookedMeals: [],
+      planDays: generateMonthlyPlan(
+        prev.child,
+        inventory,
+        todayIso(),
+        nextMeals,
+        prev.planDays,
+      ),
     });
-    const labels = nextMeals.map((slot) => SLOT_LABEL[slot]).join(" · ");
-    showToast(`${labels} 식단으로 맞췄어요`);
+    showToast(`${nextMeals.map((slot) => SLOT_LABEL[slot]).join(" · ")} 식단으로 맞췄어요`);
   };
 
   const updateLot = (lotId: string, patch: Partial<InventoryLot>) => {
@@ -1049,18 +1068,24 @@ function TodayScreen({
       </p>
 
       {plannedMeals.map((slot) => {
-        const recipe = mealRecipe(todayPlan, slot);
+        const schoolLunch =
+          slot === "lunch" &&
+          data.child.lunchAtSchool &&
+          ![0, 6].includes(new Date(todayPlan.date + "T12:00:00").getDay());
+        const recipe = schoolLunch ? null : mealRecipe(todayPlan, slot);
         const cooked = findCook(cookedMeals, todayPlan.date, slot);
         const usage = recipe ? scaledIngredients(recipe, servings) : [];
         const prep = recipe ? ingredientReady(usage, stock) : null;
         const minutes = recipe?.minutes ?? 30;
-        const readyLabel = cooked
-          ? `오늘 ${SLOT_LABEL[slot]} 조리 완료`
-          : prep && prep.missing.length === 0
-            ? "재료 준비 완료"
-            : prep
-              ? `재료 부족 ${prep.missing.slice(0, 2).join(", ")}`
-              : "메뉴 없음";
+        const readyLabel = schoolLunch
+          ? "평일 학교 급식"
+          : cooked
+            ? `오늘 ${SLOT_LABEL[slot]} 조리 완료`
+            : prep && prep.missing.length === 0
+              ? "재료 준비 완료"
+              : prep
+                ? `재료 부족 ${prep.missing.slice(0, 2).join(", ")}`
+                : "메뉴 없음";
         return (
           <div
             key={slot}
@@ -1074,7 +1099,7 @@ function TodayScreen({
             >
               <div className="eyebrow">오늘 {SLOT_LABEL[slot]}</div>
               <h1 className="hero-today-title">
-                오늘은 {recipe?.name ?? "메뉴를 골라 주세요"}
+                오늘은 {schoolLunch ? "학교 급식" : recipe?.name ?? "메뉴를 골라 주세요"}
               </h1>
             </button>
             <div className="meta-row">
@@ -1219,15 +1244,16 @@ function MealPick({
   onChangeMeals,
 }: {
   plannedMeals: CoreMealSlot[];
-  onChangeMeals: (slots: CoreMealSlot[]) => void;
+  onChangeMeals: (
+    resolve: CoreMealSlot[] | ((current: CoreMealSlot[]) => CoreMealSlot[]),
+  ) => void;
 }) {
   const toggle = (slot: CoreMealSlot) => {
-    const on = plannedMeals.includes(slot);
-    if (on && plannedMeals.length === 1) return;
-    const next = on
-      ? plannedMeals.filter((s) => s !== slot)
-      : [...plannedMeals, slot];
-    onChangeMeals(next);
+    onChangeMeals((current) => {
+      const on = current.includes(slot);
+      if (on && current.length === 1) return current;
+      return on ? current.filter((s) => s !== slot) : [...current, slot];
+    });
   };
   const allOn = plannedMeals.length === 3;
 
@@ -1258,7 +1284,9 @@ function MealPick({
         type="button"
         style={{ marginTop: 8 }}
         aria-pressed={allOn}
-        onClick={() => onChangeMeals([...CORE_MEAL_SLOTS])}
+        onClick={() => {
+          if (!allOn) onChangeMeals([...CORE_MEAL_SLOTS]);
+        }}
       >
         {allOn ? "아침·점심·저녁 모두 선택됨" : "아침·점심·저녁 모두 설정"}
       </button>
@@ -1284,7 +1312,9 @@ function PlanScreen({
   setSelectedDate: (d: string) => void;
   selectedPlan: AppData["planDays"][0];
   plannedMeals: CoreMealSlot[];
-  onChangeMeals: (slots: CoreMealSlot[]) => void;
+  onChangeMeals: (
+    resolve: CoreMealSlot[] | ((current: CoreMealSlot[]) => CoreMealSlot[]),
+  ) => void;
   onOpenMenu: (id: string, slot: MealSlot) => void;
   onSwapMeal: (id: string, slot: MealSlot) => void;
   onRegenerate: () => void;
@@ -1344,6 +1374,13 @@ function PlanScreen({
           const day = Number(d.date.slice(8, 10));
           const names = plannedMeals
             .map((slot) => {
+              if (
+                slot === "lunch" &&
+                data.child.lunchAtSchool &&
+                ![0, 6].includes(new Date(d.date + "T12:00:00").getDay())
+              ) {
+                return plannedMeals.length === 1 ? "급식" : "점급식";
+              }
               const name = d.meals[slot] ? recipeById[d.meals[slot]!]?.name : "";
               if (!name) return "";
               if (plannedMeals.length === 1) return name.slice(0, 5);
@@ -1369,12 +1406,18 @@ function PlanScreen({
           {detailLine}
         </p>
         {plannedMeals.map((slot) => {
-          const recipe = mealRecipe(selectedPlan, slot);
+          const schoolLunch =
+            slot === "lunch" &&
+            data.child.lunchAtSchool &&
+            ![0, 6].includes(new Date(selectedPlan.date + "T12:00:00").getDay());
+          const recipe = schoolLunch ? null : mealRecipe(selectedPlan, slot);
           return (
             <div key={slot} className="plan-meal-block">
               <div className="eyebrow">{SLOT_LABEL[slot]}</div>
               <h2 className="h2" style={{ marginTop: 4 }}>
-                {recipe?.name ?? `${SLOT_LABEL[slot]} 메뉴 없음`}
+                {schoolLunch
+                  ? "학교 급식"
+                  : recipe?.name ?? `${SLOT_LABEL[slot]} 메뉴 없음`}
               </h2>
               {recipe && (
                 <>
