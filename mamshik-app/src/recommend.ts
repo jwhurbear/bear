@@ -1,4 +1,4 @@
-import { RECIPES, daysUntil, recipeById } from "./data";
+import { INGREDIENT_ALLERGY, RECIPES, daysUntil, recipeById } from "./data";
 import type { ChildProfile, InventoryLot, MealSlot, PlanDay, Recipe } from "./types";
 
 export type ScoredRecipe = {
@@ -54,6 +54,14 @@ export function rankRecipes(
     if (preferredSlot && recipe.slot !== preferredSlot) continue;
     if (recipe.allergyTags.some((t) => child.allergies.includes(t))) continue;
     if (recipe.ingredients.some((i) => blocked.has(i.name))) continue;
+    if (
+      recipe.ingredients.some((i) => {
+        const tag = INGREDIENT_ALLERGY[i.ingredientId];
+        return Boolean(tag && child.allergies.includes(tag));
+      })
+    ) {
+      continue;
+    }
 
     let covered = 0;
     let soonHits = 0;
@@ -99,6 +107,23 @@ export function rankRecipes(
     }
     if (recipe.difficulty === "easy") {
       score += 4;
+    }
+    if (child.schoolLevel === "elementary" && recipe.difficulty === "easy") {
+      score += 8;
+      reasons.push("초등 순한 조리");
+    }
+    if (
+      child.schoolLevel === "middle" &&
+      recipe.ingredients.some((i) =>
+        ["chicken", "salmon", "tofu", "egg"].includes(i.ingredientId),
+      )
+    ) {
+      score += 8;
+      reasons.push("중등 단백질");
+    }
+    if (child.schoolLevel === "high" && recipe.minutes <= 25) {
+      score += 8;
+      reasons.push("고등 간편 조리");
     }
     if (reasons.length === 0) reasons.push("아이 프로필 기준 후보");
     scored.push({ recipe, score, reasons, coverage, missing });
@@ -282,6 +307,8 @@ export function rebuildPlanFromStock(
         usedToday.add(breakfast.id);
         recentBreakfast.push(breakfast.id);
         if (recentBreakfast.length > 3) recentBreakfast.shift();
+      } else {
+        delete meals.breakfast;
       }
     } else {
       bi++;
@@ -296,8 +323,8 @@ export function rebuildPlanFromStock(
           usedToday.add(lunch.id);
           recentLunch.push(lunch.id);
           if (recentLunch.length > 3) recentLunch.shift();
-        } else if (weekend) {
-          meals.lunch = day.meals.lunch ?? "r10";
+        } else {
+          delete meals.lunch;
         }
       } else {
         li++;
@@ -313,6 +340,8 @@ export function rebuildPlanFromStock(
         usedToday.add(dinner.id);
         recentDinner.push(dinner.id);
         if (recentDinner.length > 3) recentDinner.shift();
+      } else {
+        delete meals.dinner;
       }
     } else {
       di++;
@@ -325,6 +354,8 @@ export function rebuildPlanFromStock(
         usedToday.add(snack.id);
         recentSnack.push(snack.id);
         if (recentSnack.length > 3) recentSnack.shift();
+      } else {
+        delete meals.snack;
       }
     } else {
       si++;

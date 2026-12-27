@@ -1001,6 +1001,21 @@ button {
   padding-bottom: 128px;
 }
 
+.usage-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.usage-edit input {
+  width: 72px;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 8px;
+  background: #fff;
+}
+
 .shop-sticky {
   position: sticky;
   bottom: 88px;

@@ -1,16 +1,15 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ALLERGY_OPTIONS,
+  DEFAULT_CHILD,
   DIFFICULTY_LABEL,
   CAMERA_SAMPLE,
   FRIDGE_QUICK_SEEDS,
   GRADE_BY_LEVEL,
   INITIAL_INVENTORY,
-  PRODUCT_OFFERS,
   SCHOOL_LEVEL_LABEL,
   SLOT_LABEL,
   STORAGE_LABEL,
-  buildMonthPlan,
   dateOffset,
   daysUntil,
   formatDateLabel,
@@ -19,10 +18,32 @@ import {
   recipeById,
   schoolLevelFromGrade,
 } from "./data";
+import {
+  applyCook,
+  cancelCook,
+  familyPlanDriversChanged,
+  restoreDeductions,
+  findCook,
+  generateMonthlyPlan,
+  inboundLotsFromShopping,
+  restoreAllCooks,
+  ingredientReady,
+  planCoversToday,
+  planHasBlockedRecipe,
+  pruneShopChecked,
+  scaledIngredients,
+  shoppingList,
+  stockQtyMap,
+  todayIso,
+  usageCovered,
+  type ShopNeedItem,
+} from "./loop";
 import { swapAlternatives, type SwapMode } from "./recommend";
 import type {
   AppData,
   ChildProfile,
+  CookRecord,
+  IngredientUse,
   InventoryLot,
   MealSlot,
   Recipe,
@@ -31,31 +52,51 @@ import type {
   TabId,
 } from "./types";
 
-const STORAGE_KEY = "mamshik-mvp-v3-doc";
+const STORAGE_KEY = "mamshik-mvp-v4-loop";
 
 function normalizeData(raw: AppData): AppData {
   const grade = raw.child?.grade ?? "초2";
+  const child: ChildProfile = {
+    ...DEFAULT_CHILD,
+    ...raw.child,
+    grade,
+    schoolLevel: raw.child?.schoolLevel ?? schoolLevelFromGrade(grade),
+    servings: raw.child?.servings ?? 3,
+    allergies: raw.child?.allergies ?? [],
+    picky: raw.child?.picky ?? [],
+  };
+  const inventory = (raw.inventory ?? INITIAL_INVENTORY).map((l) => ({
+    ...l,
+    estimated: l.estimated ?? true,
+    storagePlace: l.storagePlace ?? "fridge",
+  }));
+  let planDays = raw.planDays ?? [];
+  let cookedMeals = raw.cookedMeals ?? [];
+  let nextInventory: InventoryLot[] = inventory;
+  if (
+    planDays.length < 28 ||
+    !planCoversToday(planDays) ||
+    planHasBlockedRecipe(planDays, child)
+  ) {
+    nextInventory = restoreAllCooks(inventory, cookedMeals);
+    cookedMeals = [];
+    planDays = generateMonthlyPlan(child, nextInventory);
+  }
+  const cooked = cookedMeals;
+  const shopChecked = pruneShopChecked(
+    raw.shopChecked ?? [],
+    shoppingList(planDays, nextInventory, child.servings, cooked, child),
+  );
   return {
     ...raw,
-    child: {
-      ...raw.child,
-      grade,
-      schoolLevel: raw.child?.schoolLevel ?? schoolLevelFromGrade(grade),
-      servings: raw.child?.servings ?? 4,
-      allergies: raw.child?.allergies ?? [],
-      picky: raw.child?.picky ?? [],
-    },
+    child,
     horizon: "monthly",
-    inventory: (raw.inventory ?? []).map((l) => ({
-      ...l,
-      estimated: l.estimated ?? true,
-      storagePlace: l.storagePlace ?? "fridge",
-    })),
-    planDays:
-      (raw.planDays?.length ?? 0) >= 28 ? raw.planDays : buildMonthPlan(),
-    shopChecked: raw.shopChecked ?? [],
+    inventory: nextInventory,
+    planDays,
+    shopChecked,
     savedPlans: raw.savedPlans ?? {},
     mockAlertsEnabled: raw.mockAlertsEnabled ?? true,
+    cookedMeals: cooked,
   };
 }
 
@@ -63,6 +104,7 @@ function loadData(): AppData | null {
   try {
     const raw =
       localStorage.getItem(STORAGE_KEY) ??
+      localStorage.getItem("mamshik-mvp-v3-doc") ??
       localStorage.getItem("mamshik-mvp-v2") ??
       localStorage.getItem("mamshik-mvp-v1");
     return raw ? normalizeData(JSON.parse(raw) as AppData) : null;
@@ -75,58 +117,22 @@ function saveData(data: AppData) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
 }
 
-const defaultChild: ChildProfile = {
-  nickname: "민준",
-  grade: "초2",
-  schoolLevel: "elementary",
-  sex: "남",
-  lunchAtSchool: true,
-  allergies: [],
-  picky: ["브로콜리"],
-  servings: 3,
-};
-
-function todayIso() {
-  const d = new Date();
-  d.setHours(12, 0, 0, 0);
-  return d.toISOString().slice(0, 10);
-}
-
-function stockMap(inventory: InventoryLot[]) {
-  const m = new Map<string, number>();
-  for (const lot of inventory) {
-    m.set(lot.ingredientId, (m.get(lot.ingredientId) ?? 0) + lot.qty);
-  }
-  return m;
-}
-
-function ingredientReady(
-  recipe: Recipe,
-  stock: Map<string, number>,
-): { ready: number; total: number; missing: string[] } {
-  const missing: string[] = [];
-  let ready = 0;
-  for (const ing of recipe.ingredients) {
-    if ((stock.get(ing.ingredientId) ?? 0) >= ing.qty * 0.5) ready += 1;
-    else missing.push(ing.name);
-  }
-  return { ready, total: recipe.ingredients.length, missing };
+function freshData(): AppData {
+  return {
+    onboarded: false,
+    child: DEFAULT_CHILD,
+    horizon: "monthly",
+    inventory: INITIAL_INVENTORY,
+    planDays: generateMonthlyPlan(DEFAULT_CHILD, INITIAL_INVENTORY),
+    shopChecked: [],
+    savedPlans: {},
+    mockAlertsEnabled: true,
+    cookedMeals: [],
+  };
 }
 
 export default function App() {
-  const [data, setData] = useState<AppData>(
-    () =>
-      loadData() ?? {
-        onboarded: false,
-        child: defaultChild,
-        horizon: "monthly",
-        inventory: INITIAL_INVENTORY,
-        planDays: buildMonthPlan(),
-        shopChecked: [],
-        savedPlans: {},
-        mockAlertsEnabled: true,
-      },
-  );
+  const [data, setData] = useState<AppData>(() => loadData() ?? freshData());
   const [tab, setTab] = useState<TabId>("today");
   const [onStep, setOnStep] = useState(0);
   const [selectedDate, setSelectedDate] = useState(todayIso());
@@ -144,12 +150,25 @@ export default function App() {
   const [cookRecipe, setCookRecipe] = useState<{
     recipe: Recipe;
     slot: MealSlot;
+    date: string;
+    cookId?: string;
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const persist = (next: AppData) => {
-    setData(next);
-    saveData(next);
+    const shopChecked = pruneShopChecked(
+      next.shopChecked,
+      shoppingList(
+        next.planDays,
+        next.inventory,
+        next.child.servings,
+        next.cookedMeals,
+        next.child,
+      ),
+    );
+    const cleaned = { ...next, shopChecked };
+    setData(cleaned);
+    saveData(cleaned);
   };
 
   const showToast = (msg: string) => {
@@ -161,98 +180,90 @@ export default function App() {
     data.planDays.find((d) => d.date === todayIso()) ?? data.planDays[0];
   const selectedPlan =
     data.planDays.find((d) => d.date === selectedDate) ?? todayPlan;
-  const stock = useMemo(() => stockMap(data.inventory), [data.inventory]);
+  const stock = useMemo(() => stockQtyMap(data.inventory), [data.inventory]);
 
-  const shopping = useMemo(() => {
-    const need = new Map<string, { name: string; qty: number; unit: string }>();
-    for (const day of data.planDays.slice(0, 7)) {
-      for (const rid of Object.values(day.meals)) {
-        if (!rid) continue;
-        const recipe = recipeById[rid];
-        if (!recipe) continue;
-        for (const ing of recipe.ingredients) {
-          const prev = need.get(ing.ingredientId) ?? {
-            name: ing.name,
-            qty: 0,
-            unit: ing.unit,
-          };
-          prev.qty += ing.qty;
-          need.set(ing.ingredientId, prev);
-        }
-      }
-    }
-    const items: {
-      id: string;
-      name: string;
-      need: number;
-      have: number;
-      unit: string;
-    }[] = [];
-    for (const [id, n] of need) {
-      const have = stock.get(id) ?? 0;
-      const deficit = Math.max(0, Math.ceil((n.qty - have) * 10) / 10);
-      if (deficit > 0) {
-        items.push({ id, name: n.name, need: deficit, have, unit: n.unit });
-      }
-    }
-    return items;
-  }, [data.planDays, stock]);
+  const shopping = useMemo(
+    () =>
+      shoppingList(
+        data.planDays,
+        data.inventory,
+        data.child.servings,
+        data.cookedMeals,
+        data.child,
+      ),
+    [data.planDays, data.inventory, data.child, data.cookedMeals],
+  );
 
-  const deductRecipe = (recipe: Recipe) => {
-    let inv = [...data.inventory];
-    for (const ing of recipe.ingredients) {
-      let left = ing.qty;
-      inv = inv.map((lot) => {
-        if (lot.ingredientId !== ing.ingredientId || left <= 0) return lot;
-        const use = Math.min(lot.qty, left);
-        left -= use;
-        return {
-          ...lot,
-          qty: Math.round((lot.qty - use) * 10) / 10,
-          estimated: true,
-        };
-      });
+  const confirmCook = (usage: IngredientUse[], servings: number) => {
+    if (!cookRecipe) return;
+    const stockNow = cookRecipe.cookId
+      ? stockQtyMap(
+          restoreDeductions(
+            data.inventory,
+            data.cookedMeals.find((c) => c.id === cookRecipe.cookId)?.deductions ??
+              [],
+          ),
+        )
+      : stock;
+    if (!usageCovered(usage, stockNow)) {
+      showToast("부족한 재료가 있어 조리 완료할 수 없어요");
+      return;
     }
-    inv = inv.filter((l) => l.qty > 0);
-    persist({ ...data, inventory: inv });
+    const next = applyCook({
+      inventory: data.inventory,
+      cookedMeals: data.cookedMeals,
+      date: cookRecipe.date,
+      slot: cookRecipe.slot,
+      recipe: cookRecipe.recipe,
+      servings,
+      usage,
+    });
+    persist({
+      ...data,
+      child: { ...data.child, servings },
+      inventory: next.inventory,
+      cookedMeals: next.cookedMeals,
+    });
     setCookRecipe(null);
     setStack(null);
-    showToast("조리 완료 · 재고를 차감했어요");
+    showToast(
+      cookRecipe.cookId
+        ? "사용량을 고쳐 재고를 다시 맞췄어요"
+        : "조리 완료 · 재고를 차감했어요",
+    );
+  };
+
+  const undoCook = (cookId: string) => {
+    const next = cancelCook(data.inventory, data.cookedMeals, cookId);
+    persist({ ...data, inventory: next.inventory, cookedMeals: next.cookedMeals });
+    setCookRecipe(null);
+    showToast("조리를 취소하고 재고를 되돌렸어요");
   };
 
   const applySwap = (date: string, slot: MealSlot, recipeId: string) => {
     const planDays = data.planDays.map((d) =>
-      d.date === date ? { ...d, meals: { ...d.meals, [slot]: recipeId } } : d,
+      d.date === date
+        ? {
+            ...d,
+            meals: { ...d.meals, [slot]: recipeId },
+            locked: { ...d.locked, [slot]: true },
+          }
+        : d,
     );
-    persist({ ...data, planDays });
+    const existing = findCook(data.cookedMeals, date, slot);
+    const inventory = existing
+      ? restoreDeductions(data.inventory, existing.deductions)
+      : data.inventory;
+    const cookedMeals = data.cookedMeals.filter(
+      (c) => !(c.date === date && c.slot === slot),
+    );
+    persist({ ...data, inventory, planDays, cookedMeals, shopChecked: [] });
     setStack(null);
     showToast(`${recipeById[recipeId]?.name ?? "메뉴"}(으)로 바꿨어요`);
   };
 
   const buyCheckedInbound = () => {
-    const now = Date.now();
-    const lots: InventoryLot[] = [];
-    for (const id of data.shopChecked) {
-      const item = shopping.find((s) => s.id === id);
-      if (!item) continue;
-      const pack = packForIngredient(id, {
-        name: item.name,
-        need: item.need,
-        unit: item.unit,
-      });
-      const offer = offersForIngredient(id)[0];
-      lots.push({
-        id: `l${now}-${id}`,
-        ingredientId: id,
-        name: pack.name,
-        qty: Math.max(pack.qty, item.need),
-        unit: pack.unit,
-        expiresAt: dateOffset(pack.shelfDays),
-        estimated: false,
-        storagePlace: "fridge",
-        brand: offer?.brand === "chungjungone" ? "청정원" : undefined,
-      });
-    }
+    const lots = inboundLotsFromShopping(shopping, data.shopChecked);
     if (lots.length === 0) {
       showToast("체크한 재료가 없어요");
       return;
@@ -264,6 +275,23 @@ export default function App() {
     });
     setTab("fridge");
     showToast(`${lots.length}개 구매분을 냉장고에 넣었어요`);
+  };
+
+  const applyChild = (child: ChildProfile) => {
+    if (familyPlanDriversChanged(data.child, child)) {
+      const inventory = restoreAllCooks(data.inventory, data.cookedMeals);
+      persist({
+        ...data,
+        child,
+        inventory,
+        planDays: generateMonthlyPlan(child, inventory),
+        shopChecked: [],
+        cookedMeals: [],
+      });
+      showToast("가족 설정에 맞춰 월간 식단을 다시 만들었어요");
+      return;
+    }
+    persist({ ...data, child });
   };
 
   const updateLot = (lotId: string, patch: Partial<InventoryLot>) => {
@@ -305,7 +333,9 @@ export default function App() {
                 ...data,
                 onboarded: true,
                 horizon: "monthly",
-                planDays: buildMonthPlan(),
+                planDays: generateMonthlyPlan(data.child, data.inventory),
+                cookedMeals: [],
+                shopChecked: [],
               });
               setTab("today");
             }}
@@ -327,7 +357,21 @@ export default function App() {
             onOpenMenu={(recipeId, slot) =>
               setStack({ type: "menu", recipeId, slot, date: todayPlan.date })
             }
-            onCook={(recipe, slot) => setCookRecipe({ recipe, slot })}
+            cookedDinner={findCook(data.cookedMeals, todayPlan.date, "dinner")}
+            onCook={(recipe, slot) =>
+              setCookRecipe({ recipe, slot, date: todayPlan.date })
+            }
+            onCorrectCook={(record) => {
+              const recipe = recipeById[record.recipeId];
+              if (!recipe) return;
+              setCookRecipe({
+                recipe,
+                slot: record.slot,
+                date: record.date,
+                cookId: record.id,
+              });
+            }}
+            onCancelCook={(record) => undoCook(record.id)}
             onSettings={() => setStack({ type: "settings" })}
             onShop={() => setTab("shop")}
             onCamera={() => setStack({ type: "camera" })}
@@ -348,7 +392,14 @@ export default function App() {
               setStack({ type: "swap", date: selectedDate, slot, recipeId });
             }}
             onRegenerate={() => {
-              persist({ ...data, planDays: buildMonthPlan() });
+              const inventory = restoreAllCooks(data.inventory, data.cookedMeals);
+              persist({
+                ...data,
+                inventory,
+                planDays: generateMonthlyPlan(data.child, inventory),
+                shopChecked: [],
+                cookedMeals: [],
+              });
               showToast("월간 식단을 다시 만들었어요");
             }}
             onPrint={() => setStack({ type: "print" })}
@@ -359,7 +410,7 @@ export default function App() {
           <ShopScreen
             items={shopping}
             checked={data.shopChecked}
-            servings={data.child.servings ?? 4}
+            servings={data.child.servings ?? 3}
             toggle={(id) => {
               const set = new Set(data.shopChecked);
               if (set.has(id)) set.delete(id);
@@ -446,14 +497,37 @@ export default function App() {
           <MenuDetail
             recipe={recipeById[stack.recipeId]}
             slot={stack.slot}
-            stock={stock}
+            servings={data.child.servings ?? 3}
             onClose={() => setStack(null)}
-            onCook={() =>
+            cooked={findCook(
+              data.cookedMeals,
+              stack.date ?? todayPlan.date,
+              stack.slot,
+            )}
+            stock={
+              findCook(data.cookedMeals, stack.date ?? todayPlan.date, stack.slot)
+                ? stockQtyMap(
+                    restoreDeductions(
+                      data.inventory,
+                      findCook(
+                        data.cookedMeals,
+                        stack.date ?? todayPlan.date,
+                        stack.slot,
+                      )!.deductions,
+                    ),
+                  )
+                : stock
+            }
+            onCook={() => {
+              const date = stack.date ?? todayPlan.date;
+              const existing = findCook(data.cookedMeals, date, stack.slot);
               setCookRecipe({
                 recipe: recipeById[stack.recipeId],
                 slot: stack.slot,
-              })
-            }
+                date,
+                cookId: existing?.id,
+              });
+            }}
             onSwap={() => {
               setSwapMode("any");
               setStack({
@@ -666,9 +740,10 @@ export default function App() {
           <Overlay title="설정 · 가족" onClose={() => setStack(null)}>
             <SettingsBody
               data={data}
-              setChild={(child) => persist({ ...data, child })}
+              setChild={applyChild}
               onReset={() => {
                 localStorage.removeItem(STORAGE_KEY);
+                localStorage.removeItem("mamshik-mvp-v3-doc");
                 localStorage.removeItem("mamshik-mvp-v2");
                 localStorage.removeItem("mamshik-mvp-v1");
                 window.location.reload();
@@ -740,12 +815,25 @@ export default function App() {
         {cookRecipe && (
           <CookSheet
             recipe={cookRecipe.recipe}
-            servings={data.child.servings ?? 4}
-            stock={stock}
-            onServings={(n) =>
-              persist({ ...data, child: { ...data.child, servings: n } })
+            servings={data.child.servings ?? 3}
+            stock={
+              cookRecipe.cookId
+                ? stockQtyMap(
+                    restoreDeductions(
+                      data.inventory,
+                      data.cookedMeals.find((c) => c.id === cookRecipe.cookId)
+                        ?.deductions ?? [],
+                    ),
+                  )
+                : stock
             }
-            onConfirm={() => deductRecipe(cookRecipe.recipe)}
+            initialUsage={
+              cookRecipe.cookId
+                ? data.cookedMeals.find((c) => c.id === cookRecipe.cookId)?.usage
+                : undefined
+            }
+            correcting={Boolean(cookRecipe.cookId)}
+            onConfirm={confirmCook}
             onClose={() => setCookRecipe(null)}
           />
         )}
@@ -787,51 +875,56 @@ function CookSheet({
   recipe,
   servings,
   stock,
-  onServings,
+  initialUsage,
+  correcting,
   onConfirm,
   onClose,
 }: {
   recipe: Recipe;
   servings: number;
   stock: Map<string, number>;
-  onServings: (n: number) => void;
-  onConfirm: () => void;
+  initialUsage?: IngredientUse[];
+  correcting?: boolean;
+  onConfirm: (usage: IngredientUse[], servings: number) => void;
   onClose: () => void;
 }) {
-  const scale = servings / 3;
-  const prep = ingredientReady(
-    {
-      ...recipe,
-      ingredients: recipe.ingredients.map((i) => ({
-        ...i,
-        qty: Math.round(i.qty * scale * 10) / 10,
-      })),
-    },
-    stock,
+  const [localServings, setLocalServings] = useState(servings);
+  const [usage, setUsage] = useState<IngredientUse[]>(
+    () => initialUsage ?? scaledIngredients(recipe, servings),
   );
+  const prep = ingredientReady(usage, stock);
   const canCook = prep.missing.length === 0;
+
+  const setServings = (n: number) => {
+    setLocalServings(n);
+    setUsage(scaledIngredients(recipe, n));
+  };
 
   return (
     <div className="sheet-backdrop">
       <div className="sheet">
         <div className="sheet-handle" />
-        <h2 className="h2">오늘 요리 · {recipe.name}</h2>
-        <p className="muted">식사 인원을 조절하면 사용량이 바뀌어요.</p>
+        <h2 className="h2">
+          {correcting ? "사용량 수정" : "오늘 요리"} · {recipe.name}
+        </h2>
+        <p className="muted">
+          실제 사용량을 확인한 뒤 차감해요. 취소하면 재고가 그대로입니다.
+        </p>
         <div className="row between" style={{ marginTop: 10 }}>
           <strong>인원</strong>
           <div className="row gap-8">
             <button
               className="btn btn-secondary btn-sm"
               type="button"
-              onClick={() => onServings(Math.max(1, servings - 1))}
+              onClick={() => setServings(Math.max(1, localServings - 1))}
             >
               −
             </button>
-            <span>{servings}인</span>
+            <span>{localServings}인</span>
             <button
               className="btn btn-secondary btn-sm"
               type="button"
-              onClick={() => onServings(servings + 1)}
+              onClick={() => setServings(localServings + 1)}
             >
               +
             </button>
@@ -848,17 +941,30 @@ function CookSheet({
           </strong>
         </div>
         <div className="card quiet" style={{ marginTop: 10 }}>
-          {recipe.ingredients.map((ing) => {
-            const use = Math.round(ing.qty * scale * 10) / 10;
+          {usage.map((ing, idx) => {
             const have = stock.get(ing.ingredientId) ?? 0;
+            const remain = Math.max(0, Math.round((have - ing.qty) * 10) / 10);
             return (
               <div key={ing.ingredientId} className="list-item dense">
                 <span>{ing.name}</span>
-                <span className="muted">
-                  −{use}
-                  {ing.unit} → 잔량 약 {Math.max(0, Math.round((have - use) * 10) / 10)}
-                  {ing.unit}
-                </span>
+                <label className="usage-edit">
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.1}
+                    value={ing.qty}
+                    onChange={(e) => {
+                      const qty = Math.max(0, Number(e.target.value) || 0);
+                      setUsage((prev) =>
+                        prev.map((row, i) => (i === idx ? { ...row, qty } : row)),
+                      );
+                    }}
+                  />
+                  <span className="muted">
+                    {ing.unit} → 잔량 약 {remain}
+                    {ing.unit}
+                  </span>
+                </label>
               </div>
             );
           })}
@@ -867,9 +973,10 @@ function CookSheet({
           className="btn btn-primary btn-block"
           type="button"
           style={{ marginTop: 12 }}
-          onClick={onConfirm}
+          disabled={!canCook}
+          onClick={() => onConfirm(usage, localServings)}
         >
-          조리 완료 · 재고 차감
+          {correcting ? "사용량 반영 · 재고 다시 맞춤" : "조리 완료 · 재고 차감"}
         </button>
         <button className="btn btn-ghost btn-block" type="button" onClick={onClose}>
           취소
@@ -884,8 +991,11 @@ function TodayScreen({
   todayPlan,
   stock,
   shopNeedCount,
+  cookedDinner,
   onOpenMenu,
   onCook,
+  onCorrectCook,
+  onCancelCook,
   onSettings,
   onShop,
   onCamera,
@@ -895,8 +1005,11 @@ function TodayScreen({
   todayPlan: AppData["planDays"][0];
   stock: Map<string, number>;
   shopNeedCount: number;
+  cookedDinner?: CookRecord;
   onOpenMenu: (id: string, slot: MealSlot) => void;
   onCook: (recipe: Recipe, slot: MealSlot) => void;
+  onCorrectCook: (record: CookRecord) => void;
+  onCancelCook: (record: CookRecord) => void;
   onSettings: () => void;
   onShop: () => void;
   onCamera: () => void;
@@ -912,11 +1025,13 @@ function TodayScreen({
     "밥",
     "과일",
   ].filter(Boolean) as string[];
-  const prep = dinner ? ingredientReady(dinner, stock) : null;
-  const servings = data.child.servings ?? 4;
+  const servings = data.child.servings ?? 3;
+  const usage = dinner ? scaledIngredients(dinner, servings) : [];
+  const prep = dinner ? ingredientReady(usage, stock) : null;
   const minutes = dinner?.minutes ?? 30;
-  const readyLabel =
-    prep && prep.missing.length === 0
+  const readyLabel = cookedDinner
+    ? "오늘 저녁 조리 완료"
+    : prep && prep.missing.length === 0
       ? "재료 준비 완료"
       : prep
         ? `재료 부족 ${prep.missing.slice(0, 2).join(", ")}`
@@ -949,7 +1064,7 @@ function TodayScreen({
             {readyLabel}
           </span>
         </div>
-        {dinner && (
+        {dinner && !cookedDinner && (
           <button
             className="btn btn-primary btn-block"
             type="button"
@@ -959,6 +1074,26 @@ function TodayScreen({
             오늘 요리 시작하기
           </button>
         )}
+        {cookedDinner && (
+          <div className="row gap-8" style={{ marginTop: 14 }}>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              style={{ flex: 1 }}
+              onClick={() => onCorrectCook(cookedDinner)}
+            >
+              사용량 수정
+            </button>
+            <button
+              className="btn btn-ghost"
+              type="button"
+              style={{ flex: 1 }}
+              onClick={() => onCancelCook(cookedDinner)}
+            >
+              조리 취소
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="summary-chips">
@@ -966,7 +1101,7 @@ function TodayScreen({
           이번 주 구매 필요 <strong>{shopNeedCount}</strong>개
         </button>
         <button type="button" className="summary-chip" onClick={onFridge}>
-          보유 식재료 <strong>{data.inventory.length}</strong>개
+          보유 식재료 <strong>{stock.size}</strong>개
         </button>
       </div>
 
@@ -976,7 +1111,7 @@ function TodayScreen({
       </button>
 
       <p className="sample-note" style={{ marginTop: 14 }}>
-        Doc v1.0 + ChatGPT 공유 카피 · 클릭 프로토타입
+        월간 식단 · 주간 장보기 · 입고 · 조리 차감이 같은 재고를 씁니다
       </p>
     </div>
   );
@@ -1120,13 +1255,7 @@ function ShopScreen({
   onSettings,
   servings,
 }: {
-  items: {
-    id: string;
-    name: string;
-    need: number;
-    have: number;
-    unit: string;
-  }[];
+  items: ShopNeedItem[];
   checked: string[];
   toggle: (id: string) => void;
   onBuyChecked: () => void;
@@ -1211,37 +1340,45 @@ function ShopScreen({
 
       <div className="section-label">청정원 우선 추천</div>
       <div className="stack gap-8">
-        {(items.length ? items.slice(0, 4) : [{ id: "chicken", name: "닭고기", need: 0, have: 0, unit: "g" }]).map(
+        {(items.length ? items.slice(0, 4) : []).map(
           (item) => {
             const offers = offersForIngredient(item.id);
-            const offer =
-              offers[0] ??
-              PRODUCT_OFFERS.find((p) => p.brand === "chungjungone")!;
+            const offer = offers[0];
             return (
-              <div key={item.id + offer.id} className="card product-card">
+              <div key={item.id} className="card product-card">
                 <div className="row between">
                   <span className="chip soft">
-                    {offer.brand === "chungjungone" ? "1순위 추천" : "대안"}
+                    {offer?.brand === "chungjungone"
+                      ? "1순위 추천"
+                      : offer
+                        ? "대안"
+                        : "일반·신선"}
                   </span>
-                  <span className="muted">{offer.priceHint}</span>
+                  <span className="muted">{offer?.priceHint ?? "시세"}</span>
                 </div>
                 <strong style={{ display: "block", marginTop: 8 }}>
-                  {offer.name}
+                  {offer?.name ?? item.name}
                 </strong>
                 <p className="muted" style={{ margin: "6px 0 10px" }}>
-                  {offer.packLabel}
+                  {offer?.packLabel ?? `${item.need}${item.unit}`}
                   {item.need
                     ? ` · ${item.name} 부족 ${item.need}${item.unit}`
                     : " · 레시피 연계"}
                 </p>
-                <a
-                  className="btn btn-secondary btn-block"
-                  href={offer.shopUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {offer.shopLabel}
-                </a>
+                {offer ? (
+                  <a
+                    className="btn btn-secondary btn-block"
+                    href={offer.shopUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {offer.shopLabel}
+                  </a>
+                ) : (
+                  <p className="muted" style={{ margin: 0 }}>
+                    맞는 청정원 상품이 없어 일반 식재료로 안내해요.
+                  </p>
+                )}
               </div>
             );
           },
@@ -1469,7 +1606,7 @@ function SettingsBody({
           알레르기
         </div>
         <div className="chips">
-          {ALLERGY_OPTIONS.slice(0, 12).map((a) => {
+          {ALLERGY_OPTIONS.map((a) => {
             const on = data.child.allergies.includes(a);
             return (
               <button
@@ -1719,19 +1856,24 @@ function ConsentStep({ onContinue }: { onContinue: () => void }) {
 function MenuDetail({
   recipe,
   slot,
+  servings,
   stock,
+  cooked,
   onClose,
   onCook,
   onSwap,
 }: {
   recipe: Recipe;
   slot: MealSlot;
+  servings: number;
   stock: Map<string, number>;
+  cooked?: CookRecord;
   onClose: () => void;
   onCook: () => void;
   onSwap: () => void;
 }) {
-  const prep = ingredientReady(recipe, stock);
+  const usage = scaledIngredients(recipe, servings);
+  const prep = ingredientReady(usage, stock);
   return (
     <div className="overlay">
       <div className="topbar">
@@ -1759,9 +1901,9 @@ function MenuDetail({
         </div>
         <div className="card">
           <h2 className="h2">재료 · 준비 상태</h2>
-          {recipe.ingredients.map((i) => {
+          {usage.map((i) => {
             const have = stock.get(i.ingredientId) ?? 0;
-            const ok = have >= i.qty * 0.5;
+            const ok = have + 1e-6 >= i.qty;
             return (
               <div key={i.ingredientId} className="list-item">
                 <span>
@@ -1787,7 +1929,7 @@ function MenuDetail({
           </ol>
         </div>
         <button className="btn btn-primary btn-block" type="button" onClick={onCook}>
-          조리 완료 · 재고 차감
+          {cooked ? "사용량 수정" : "오늘 요리 시작하기"}
         </button>
         <button className="btn btn-secondary btn-block" type="button" onClick={onSwap}>
           메뉴 변경
