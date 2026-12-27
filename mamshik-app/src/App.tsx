@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CameraInbound } from "./CameraInbound";
 import { CatalogOverlay } from "./ShareCatalog";
 import {
@@ -9,6 +9,7 @@ import {
   FRIDGE_QUICK_SEEDS,
   GRADE_BY_LEVEL,
   INITIAL_INVENTORY,
+  monthSkeleton,
   SCHOOL_LEVEL_LABEL,
   SLOT_LABEL,
   STORAGE_LABEL,
@@ -20,6 +21,7 @@ import {
   schoolLevelFromGrade,
 } from "./data";
 import { downloadMonthlyPlanPdf } from "./planPdf";
+import { govImageSrc, loadGovMealRecipes, lookupMealRecipe } from "./govPlan";
 import {
   alignPlanToMeals,
   applyCook,
@@ -156,12 +158,7 @@ function freshData(): AppData {
     child: DEFAULT_CHILD,
     horizon: "monthly",
     inventory: INITIAL_INVENTORY,
-    planDays: generateMonthlyPlan(
-      DEFAULT_CHILD,
-      INITIAL_INVENTORY,
-      todayIso(),
-      DEFAULT_PLANNED_MEALS,
-    ),
+    planDays: monthSkeleton(),
     plannedMeals: [...DEFAULT_PLANNED_MEALS],
     shopChecked: [],
     savedPlans: {},
@@ -194,6 +191,8 @@ export default function App() {
     cookId?: string;
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [govReady, setGovReady] = useState(false);
+  const [govError, setGovError] = useState("");
 
   const cleanData = (next: AppData): AppData => {
     const shopChecked = pruneShopChecked(
@@ -222,6 +221,63 @@ export default function App() {
     setToast(msg);
     window.setTimeout(() => setToast(null), 2200);
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    setGovError("");
+    void loadGovMealRecipes()
+      .then(({ recipes }) => {
+        if (cancelled) return;
+        if (recipes.length === 0) {
+          setGovError("식품안전나라 메인 요리 레시피를 찾지 못했어요");
+          setGovReady(false);
+          return;
+        }
+        const current = dataRef.current;
+        const planned = normalizePlannedMeals(current.plannedMeals);
+        const needsGovPlan = current.planDays.some((day) =>
+          planned.some((slot) => {
+            if (
+              slot === "lunch" &&
+              current.child.lunchAtSchool &&
+              ![0, 6].includes(new Date(day.date + "T12:00:00").getDay())
+            ) {
+              return false;
+            }
+            const id = day.meals[slot];
+            return !id || !lookupMealRecipe(id);
+          }),
+        );
+        if (needsGovPlan || current.planDays.length < 28) {
+          persist({
+            ...current,
+            planDays: generateMonthlyPlan(
+              current.child,
+              current.inventory,
+              todayIso(),
+              planned,
+            ),
+            cookedMeals: [],
+            shopChecked: [],
+          });
+        }
+        setGovReady(true);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setGovReady(false);
+        setGovError(
+          error instanceof Error
+            ? error.message
+            : "식품안전나라 레시피를 불러오지 못했어요",
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Load the government catalog once on startup.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const todayPlan =
     data.planDays.find((d) => d.date === todayIso()) ?? data.planDays[0];
@@ -257,7 +313,7 @@ export default function App() {
         todayIso(),
         focusMeal,
       ),
-    [data.inventory, data.child, data.planDays, focusMeal],
+    [data.inventory, data.child, data.planDays, focusMeal, govReady],
   );
 
   const confirmCook = (usage: IngredientUse[], servings: number) => {
@@ -412,6 +468,21 @@ export default function App() {
     setTab("fridge");
     showToast(`${lot.name}을(를) 냉장고에 넣었어요`);
   };
+
+  if (!govReady) {
+    return (
+      <div className="app-shell">
+        <div className="phone">
+          <div className="screen no-tab">
+            <h1 className="h1">해줄게</h1>
+            <p className="lead">
+              {govError || "식품안전나라 레시피로 식단을 준비하고 있어요."}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!data.onboarded) {
     return (
@@ -1103,7 +1174,9 @@ function TodayScreen({
               </h1>
             </button>
             <div className="meta-row">
-              <span className="chip soft">{minutes}분</span>
+              <span className="chip soft">
+                {recipe?.method || (minutes > 0 ? `${minutes}분` : "식품안전나라")}
+              </span>
               <span className="chip soft">{servings}인 가족</span>
               <span className={`chip ${prep && prep.missing.length ? "warn" : "soft"}`}>
                 {readyLabel}
@@ -1160,7 +1233,12 @@ function TodayScreen({
           <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.84rem" }}>
             {FOOD_TYPE_LABEL[recommendation.recipe.foodType]} · 주재료{" "}
             {recommendation.recipe.mainIngredients.join(", ")} ·{" "}
-            {recommendation.recipe.servings}인분 · {recommendation.recipe.minutes}분
+            {recommendation.recipe.servings}인분
+            {recommendation.recipe.minutes > 0
+              ? ` · ${recommendation.recipe.minutes}분`
+              : recommendation.recipe.method
+                ? ` · ${recommendation.recipe.method}`
+                : ""}
           </p>
           <div className="chips" style={{ marginBottom: 8 }}>
             {recommendation.recipe.allergyTags.length === 0 ? (
@@ -2096,9 +2174,13 @@ function MenuDetail({
       </div>
       <div className="overlay-body stack gap-12">
         <div>
-          <img className="detail-photo" src={recipe.imageUrl} alt={recipe.name} />
+          {recipe.imageUrl ? (
+            <img className="detail-photo" src={recipe.imageUrl} alt={recipe.name} />
+          ) : null}
           <p className="credit">
-            {recipe.imageCredit} · {recipe.imageLicense}
+            {recipe.source
+              ? `출처 · ${recipe.source} · ${recipe.sourceService ?? "COOKRCP01"}`
+              : `${recipe.imageCredit} · ${recipe.imageLicense}`}
           </p>
           <h1
             className="h1"
@@ -2107,9 +2189,11 @@ function MenuDetail({
             {recipe.name}
           </h1>
           <p className="lead">
-            {FOOD_TYPE_LABEL[recipe.foodType]} · {recipe.minutes}분 ·{" "}
-            {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.servings}인분 · 재료{" "}
-            {prep.ready}/{prep.total}
+            {recipe.dishType || FOOD_TYPE_LABEL[recipe.foodType]}
+            {recipe.method ? ` · ${recipe.method}` : ""}
+            {recipe.minutes > 0 ? ` · ${recipe.minutes}분` : ""} ·{" "}
+            {DIFFICULTY_LABEL[recipe.difficulty]} · {recipe.servings}인분
+            {prep.total > 0 ? ` · 재료 ${prep.ready}/${prep.total}` : ""}
           </p>
           <p className="muted" style={{ margin: "6px 0 0" }}>
             주재료 {recipe.mainIngredients.join(", ")}
@@ -2128,6 +2212,9 @@ function MenuDetail({
         </div>
         <div className="card">
           <h2 className="h2">재료 · 준비 상태</h2>
+          {recipe.ingredientsText ? (
+            <p className="gov-pre">{recipe.ingredientsText}</p>
+          ) : null}
           {usage.map((i) => {
             const have = stock.get(i.ingredientId) ?? 0;
             const ok = have + 1e-6 >= i.qty;
@@ -2149,11 +2236,29 @@ function MenuDetail({
         </div>
         <div className="card">
           <h2 className="h2">조리</h2>
-          <ol className="muted">
-            {recipe.steps.map((s) => (
-              <li key={s}>{s}</li>
-            ))}
-          </ol>
+          {recipe.stepDetails?.length ? (
+            <div className="stack gap-8">
+              {recipe.stepDetails.map((step) => (
+                <div key={step.text}>
+                  <p className="gov-pre">{step.text}</p>
+                  {step.imageUrl ? (
+                    <img
+                      className="step-photo"
+                      src={govImageSrc(step.imageUrl)}
+                      alt=""
+                    />
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <ol className="muted">
+              {recipe.steps.map((s) => (
+                <li key={s}>{s}</li>
+              ))}
+            </ol>
+          )}
+          {recipe.tip ? <p className="gov-pre">{recipe.tip}</p> : null}
         </div>
         <button className="btn btn-primary btn-block" type="button" onClick={onCook}>
           {cooked ? "사용량 수정" : "오늘 요리 시작하기"}
