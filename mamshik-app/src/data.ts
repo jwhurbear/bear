@@ -1,3 +1,4 @@
+import { WRITTEN_RECIPES, withCatalogMeta } from "./catalog";
 import type {
   ChildProfile,
   InventoryLot,
@@ -39,7 +40,7 @@ export const DIFFICULTY_LABEL = {
 } as const;
 
 /** Unsplash License — free to use; credit shown in UI. Photos cached under /recipes. */
-export const RECIPES: Recipe[] = [
+const RAW_RECIPES: Omit<Recipe, "foodType" | "mainIngredients" | "servings">[] = [
   {
     id: "r1",
     name: "채소계란말이",
@@ -373,7 +374,18 @@ export const RECIPES: Recipe[] = [
   },
 ];
 
+export const RECIPES: Recipe[] = [
+  ...RAW_RECIPES.map(withCatalogMeta),
+  ...WRITTEN_RECIPES,
+];
+
 export const recipeById = Object.fromEntries(RECIPES.map((r) => [r.id, r]));
+
+export {
+  FOOD_TYPES,
+  FOOD_TYPE_LABEL,
+  foodTypeById,
+} from "./catalog";
 
 /** 샀어요 일괄 입고 시 용량·유통기한 기본 템플릿 */
 export const PACK_TEMPLATES: Record<string, PackTemplate> = {
@@ -401,6 +413,7 @@ export const PACK_TEMPLATES: Record<string, PackTemplate> = {
   zucchini: { name: "애호박", qty: 400, unit: "g", shelfDays: 7 },
   potato: { name: "감자", qty: 500, unit: "g", shelfDays: 14 },
   cereal: { name: "시리얼", qty: 300, unit: "g", shelfDays: 90 },
+  cucumber: { name: "오이", qty: 3, unit: "개", shelfDays: 7 },
 };
 
 export function packForIngredient(

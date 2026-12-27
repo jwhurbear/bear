@@ -6,6 +6,19 @@ export type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
 
 export type Difficulty = "easy" | "normal" | "hard";
 
+export type FoodTypeId =
+  | "rice"
+  | "ricebowl"
+  | "soup"
+  | "stew"
+  | "stirfry"
+  | "grilled"
+  | "rolled"
+  | "porridge"
+  | "namul"
+  | "pancake"
+  | "snack";
+
 /** 초·중·고 구분 (Doc v1) */
 export type SchoolLevel = "elementary" | "middle" | "high";
 
@@ -41,6 +54,12 @@ export type Recipe = {
   slot: MealSlot;
   minutes: number;
   difficulty: Difficulty;
+  /** 음식 유형 카탈로그 id */
+  foodType: FoodTypeId;
+  /** 주재료 이름 */
+  mainIngredients: string[];
+  /** 레시피 기준 인분. 재료량은 이 인분 기준 */
+  servings: number;
   allergyTags: string[];
   steps: string[];
   ingredients: { ingredientId: string; name: string; qty: number; unit: string }[];
