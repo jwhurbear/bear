@@ -1,6 +1,7 @@
 import { inferAllergy, recipeConflicts } from "./allergy.mjs";
 import { fetchGovImage, getGovCatalog, publicGovStatus } from "./gov.mjs";
 import { pickMainDishes } from "./meal-pick.mjs";
+import { callerKey } from "./meal-pick-limit.mjs";
 import { pathToken } from "./path-token.mjs";
 import {
   addSharedComment,
@@ -107,9 +108,8 @@ export async function handleApi(request) {
     }
 
     if (request.method === "POST" && path === "/api/meal-picks") {
-      if (!allowWrite(request)) return json(429, { error: "잠시 뒤에 다시 요청해 주세요" });
       const body = await readJson(request);
-      const picked = await pickMainDishes(body);
+      const picked = await pickMainDishes(body, { caller: callerKey(request) });
       return json(200, picked);
     }
 

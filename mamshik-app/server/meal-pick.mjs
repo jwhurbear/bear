@@ -1,5 +1,6 @@
 import { recipeConflicts } from "./allergy.mjs";
 import { getGovCatalog } from "./gov.mjs";
+import { MODEL_DAY_CAP, takeModelCall } from "./meal-pick-limit.mjs";
 
 const MAIN_DISH_TYPES = new Set(["밥", "일품", "국&찌개"]);
 const SKIP_NAME =
@@ -59,7 +60,7 @@ function normalizeSlots(raw) {
   return ordered.length > 0 ? ordered : ["dinner"];
 }
 
-function normalizeDates(raw) {
+function uniqueDates(raw) {
   const dates = [];
   const seen = new Set();
   for (const value of raw ?? []) {
@@ -67,7 +68,6 @@ function normalizeDates(raw) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || seen.has(date)) continue;
     seen.add(date);
     dates.push(date);
-    if (dates.length >= 31) break;
   }
   return dates;
 }
@@ -265,13 +265,15 @@ function validatePicks(model, { dates, plannedMeals, lunchAtSchool, bySeq }) {
   return picks;
 }
 
-export async function pickMainDishes(input = {}) {
+export async function pickMainDishes(input = {}, { caller = "" } = {}) {
   const allergies = (input.allergies ?? []).map((s) => String(s).trim()).filter(Boolean);
   const picky = (input.picky ?? []).map((s) => String(s).trim()).filter(Boolean);
   const plannedMeals = normalizeSlots(input.plannedMeals);
-  const dates = normalizeDates(input.dates);
+  const requestedDates = uniqueDates(input.dates);
+  const dates = requestedDates.slice(0, MODEL_DAY_CAP);
   const lunchAtSchool = Boolean(input.lunchAtSchool);
   if (dates.length === 0) return rulesResult("no-dates");
+  if (requestedDates.length > MODEL_DAY_CAP) return rulesResult("too-many-days");
 
   const key = readModelKey();
   if (!key) return rulesResult("missing-key");
@@ -279,6 +281,14 @@ export async function pickMainDishes(input = {}) {
   const catalog = await getGovCatalog();
   const candidates = eligibleMainDishes(catalog.recipes, { allergies, picky });
   if (candidates.length === 0) return rulesResult("no-candidates");
+
+  let allowed = false;
+  try {
+    allowed = await takeModelCall(caller);
+  } catch {
+    allowed = false;
+  }
+  if (!allowed) return rulesResult("rate-limited");
 
   const bySeq = new Map(candidates.map((recipe) => [String(recipe.seq), recipe]));
   const asked = await askModel(
