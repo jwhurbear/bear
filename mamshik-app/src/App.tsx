@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { CameraInbound } from "./CameraInbound";
 import { CatalogOverlay } from "./ShareCatalog";
 import {
@@ -21,13 +21,18 @@ import {
 } from "./data";
 import { downloadMonthlyPlanPdf } from "./planPdf";
 import {
+  alignPlanToMeals,
   applyCook,
   cancelCook,
+  CORE_MEAL_SLOTS,
+  DEFAULT_PLANNED_MEALS,
   familyPlanDriversChanged,
   restoreDeductions,
   findCook,
   generateMonthlyPlan,
   inboundLotsFromShopping,
+  normalizePlannedMeals,
+  planNeedsMealFill,
   restoreAllCooks,
   ingredientReady,
   planCoversToday,
@@ -50,6 +55,7 @@ import type {
   AppData,
   ChildProfile,
   CookRecord,
+  CoreMealSlot,
   IngredientUse,
   InventoryLot,
   MealSlot,
@@ -77,22 +83,41 @@ function normalizeData(raw: AppData): AppData {
     estimated: l.estimated ?? true,
     storagePlace: l.storagePlace ?? "fridge",
   }));
-  let planDays = raw.planDays ?? [];
+  const plannedMeals = normalizePlannedMeals(raw.plannedMeals);
+  let planDays = alignPlanToMeals(raw.planDays ?? [], plannedMeals);
   let cookedMeals = raw.cookedMeals ?? [];
   let nextInventory: InventoryLot[] = inventory;
+  const droppedCooks = cookedMeals.filter(
+    (c) => c.slot === "snack" || !plannedMeals.includes(c.slot),
+  );
+  if (droppedCooks.length > 0) {
+    nextInventory = restoreAllCooks(nextInventory, droppedCooks);
+    cookedMeals = cookedMeals.filter(
+      (c) => c.slot !== "snack" && plannedMeals.includes(c.slot),
+    );
+  }
   if (
     planDays.length < 28 ||
     !planCoversToday(planDays) ||
-    planHasBlockedRecipe(planDays, child)
+    planHasBlockedRecipe(planDays, child, plannedMeals) ||
+    planNeedsMealFill(planDays, plannedMeals, child)
   ) {
-    nextInventory = restoreAllCooks(inventory, cookedMeals);
+    nextInventory = restoreAllCooks(nextInventory, cookedMeals);
     cookedMeals = [];
-    planDays = generateMonthlyPlan(child, nextInventory);
+    planDays = generateMonthlyPlan(child, nextInventory, todayIso(), plannedMeals);
   }
   const cooked = cookedMeals;
   const shopChecked = pruneShopChecked(
     raw.shopChecked ?? [],
-    shoppingList(planDays, nextInventory, child.servings, cooked, child),
+    shoppingList(
+      planDays,
+      nextInventory,
+      child.servings,
+      cooked,
+      child,
+      todayIso(),
+      plannedMeals,
+    ),
   );
   return {
     ...raw,
@@ -100,6 +125,7 @@ function normalizeData(raw: AppData): AppData {
     horizon: "monthly",
     inventory: nextInventory,
     planDays,
+    plannedMeals,
     shopChecked,
     savedPlans: raw.savedPlans ?? {},
     mockAlertsEnabled: raw.mockAlertsEnabled ?? true,
@@ -130,7 +156,13 @@ function freshData(): AppData {
     child: DEFAULT_CHILD,
     horizon: "monthly",
     inventory: INITIAL_INVENTORY,
-    planDays: generateMonthlyPlan(DEFAULT_CHILD, INITIAL_INVENTORY),
+    planDays: generateMonthlyPlan(
+      DEFAULT_CHILD,
+      INITIAL_INVENTORY,
+      todayIso(),
+      DEFAULT_PLANNED_MEALS,
+    ),
+    plannedMeals: [...DEFAULT_PLANNED_MEALS],
     shopChecked: [],
     savedPlans: {},
     mockAlertsEnabled: true,
@@ -140,6 +172,7 @@ function freshData(): AppData {
 
 export default function App() {
   const [data, setData] = useState<AppData>(() => loadData() ?? freshData());
+  const dataRef = useRef(data);
   const [tab, setTab] = useState<TabId>("today");
   const [onStep, setOnStep] = useState(0);
   const [selectedDate, setSelectedDate] = useState(todayIso());
@@ -162,7 +195,7 @@ export default function App() {
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const persist = (next: AppData) => {
+  const cleanData = (next: AppData): AppData => {
     const shopChecked = pruneShopChecked(
       next.shopChecked,
       shoppingList(
@@ -171,9 +204,16 @@ export default function App() {
         next.child.servings,
         next.cookedMeals,
         next.child,
+        todayIso(),
+        next.plannedMeals,
       ),
     );
-    const cleaned = { ...next, shopChecked };
+    return { ...next, shopChecked };
+  };
+
+  const persist = (next: AppData) => {
+    const cleaned = cleanData(next);
+    dataRef.current = cleaned;
     setData(cleaned);
     saveData(cleaned);
   };
@@ -197,9 +237,16 @@ export default function App() {
         data.child.servings,
         data.cookedMeals,
         data.child,
+        todayIso(),
+        data.plannedMeals,
       ),
-    [data.planDays, data.inventory, data.child, data.cookedMeals],
+    [data.planDays, data.inventory, data.child, data.cookedMeals, data.plannedMeals],
   );
+
+  const plannedMeals = normalizePlannedMeals(data.plannedMeals);
+  const focusMeal: CoreMealSlot = plannedMeals.includes("dinner")
+    ? "dinner"
+    : plannedMeals[0];
 
   const recommendation = useMemo(
     () =>
@@ -208,8 +255,9 @@ export default function App() {
         data.child,
         data.planDays,
         todayIso(),
+        focusMeal,
       ),
-    [data.inventory, data.child, data.planDays],
+    [data.inventory, data.child, data.planDays, focusMeal],
   );
 
   const confirmCook = (usage: IngredientUse[], servings: number) => {
@@ -302,7 +350,12 @@ export default function App() {
         ...data,
         child,
         inventory,
-        planDays: generateMonthlyPlan(child, inventory),
+        planDays: generateMonthlyPlan(
+          child,
+          inventory,
+          todayIso(),
+          plannedMeals,
+        ),
         shopChecked: [],
         cookedMeals: [],
       });
@@ -310,6 +363,40 @@ export default function App() {
       return;
     }
     persist({ ...data, child });
+  };
+
+  const applyPlannedMeals = (
+    resolve: CoreMealSlot[] | ((current: CoreMealSlot[]) => CoreMealSlot[]),
+  ) => {
+    const prev = dataRef.current;
+    const current = normalizePlannedMeals(prev.plannedMeals);
+    const nextMeals = normalizePlannedMeals(
+      typeof resolve === "function" ? resolve(current) : resolve,
+    );
+    if (nextMeals.join("|") === current.join("|")) return;
+    const removed = current.filter((slot) => !nextMeals.includes(slot));
+    const dropped = prev.cookedMeals.filter(
+      (cook) => cook.slot === "snack" || removed.includes(cook.slot as CoreMealSlot),
+    );
+    const inventory =
+      dropped.length > 0 ? restoreAllCooks(prev.inventory, dropped) : prev.inventory;
+    const cookedMeals = prev.cookedMeals.filter(
+      (cook) => cook.slot !== "snack" && nextMeals.includes(cook.slot as CoreMealSlot),
+    );
+    persist({
+      ...prev,
+      inventory,
+      cookedMeals,
+      plannedMeals: nextMeals,
+      planDays: generateMonthlyPlan(
+        prev.child,
+        inventory,
+        todayIso(),
+        nextMeals,
+        prev.planDays,
+      ),
+    });
+    showToast(`${nextMeals.map((slot) => SLOT_LABEL[slot]).join(" · ")} 식단으로 맞췄어요`);
   };
 
   const updateLot = (lotId: string, patch: Partial<InventoryLot>) => {
@@ -340,7 +427,13 @@ export default function App() {
                 ...data,
                 onboarded: true,
                 horizon: "monthly",
-                planDays: generateMonthlyPlan(data.child, data.inventory),
+                planDays: generateMonthlyPlan(
+                  data.child,
+                  data.inventory,
+                  todayIso(),
+                  DEFAULT_PLANNED_MEALS,
+                ),
+                plannedMeals: [...DEFAULT_PLANNED_MEALS],
                 cookedMeals: [],
                 shopChecked: [],
               });
@@ -364,7 +457,8 @@ export default function App() {
             onOpenMenu={(recipeId, slot) =>
               setStack({ type: "menu", recipeId, slot, date: todayPlan.date })
             }
-            cookedDinner={findCook(data.cookedMeals, todayPlan.date, "dinner")}
+            plannedMeals={plannedMeals}
+            cookedMeals={data.cookedMeals}
             onCook={(recipe, slot) =>
               setCookRecipe({ recipe, slot, date: todayPlan.date })
             }
@@ -386,7 +480,7 @@ export default function App() {
             recommendation={recommendation}
             onOpenCatalog={() => setStack({ type: "catalog" })}
             onApplyRecommend={(recipeId) =>
-              applySwap(todayPlan.date, "dinner", recipeId)
+              applySwap(todayPlan.date, focusMeal, recipeId)
             }
           />
         )}
@@ -396,6 +490,8 @@ export default function App() {
             selectedDate={selectedDate}
             setSelectedDate={setSelectedDate}
             selectedPlan={selectedPlan}
+            plannedMeals={plannedMeals}
+            onChangeMeals={applyPlannedMeals}
             onOpenMenu={(recipeId, slot) =>
               setStack({ type: "menu", recipeId, slot, date: selectedDate })
             }
@@ -408,7 +504,12 @@ export default function App() {
               persist({
                 ...data,
                 inventory,
-                planDays: generateMonthlyPlan(data.child, inventory),
+                planDays: generateMonthlyPlan(
+                  data.child,
+                  inventory,
+                  todayIso(),
+                  plannedMeals,
+                ),
                 shopChecked: [],
                 cookedMeals: [],
               });
@@ -903,12 +1004,26 @@ function CookSheet({
   );
 }
 
+function mealRecipe(plan: AppData["planDays"][0], slot: CoreMealSlot) {
+  const id = plan.meals[slot];
+  return id ? recipeById[id] ?? null : null;
+}
+
+function mealHeadline(plannedMeals: CoreMealSlot[]) {
+  if (plannedMeals.length === 3) return "우리 가족의 오늘 아침·점심·저녁";
+  if (plannedMeals.length === 1) {
+    return `우리 가족의 오늘 ${SLOT_LABEL[plannedMeals[0]]}`;
+  }
+  return `우리 가족의 오늘 ${plannedMeals.map((slot) => SLOT_LABEL[slot]).join("·")}`;
+}
+
 function TodayScreen({
   data,
   todayPlan,
   stock,
   shopNeedCount,
-  cookedDinner,
+  plannedMeals,
+  cookedMeals,
   onOpenMenu,
   onCook,
   onCorrectCook,
@@ -925,7 +1040,8 @@ function TodayScreen({
   todayPlan: AppData["planDays"][0];
   stock: Map<string, number>;
   shopNeedCount: number;
-  cookedDinner?: CookRecord;
+  plannedMeals: CoreMealSlot[];
+  cookedMeals: CookRecord[];
   onOpenMenu: (id: string, slot: MealSlot) => void;
   onCook: (recipe: Recipe, slot: MealSlot) => void;
   onCorrectCook: (record: CookRecord) => void;
@@ -938,86 +1054,94 @@ function TodayScreen({
   onOpenCatalog: () => void;
   onApplyRecommend: (recipeId: string) => void;
 }) {
-  const dinnerId = todayPlan.meals.dinner;
-  const dinner = dinnerId ? recipeById[dinnerId] : null;
-  const sides = [
-    todayPlan.meals.breakfast
-      ? recipeById[todayPlan.meals.breakfast]?.name
-      : null,
-    todayPlan.meals.snack ? recipeById[todayPlan.meals.snack]?.name : null,
-    "밥",
-    "과일",
-  ].filter(Boolean) as string[];
   const servings = data.child.servings ?? 3;
-  const usage = dinner ? scaledIngredients(dinner, servings) : [];
-  const prep = dinner ? ingredientReady(usage, stock) : null;
-  const minutes = dinner?.minutes ?? 30;
-  const readyLabel = cookedDinner
-    ? "오늘 저녁 조리 완료"
-    : prep && prep.missing.length === 0
-      ? "재료 준비 완료"
-      : prep
-        ? `재료 부족 ${prep.missing.slice(0, 2).join(", ")}`
-        : "메뉴 없음";
+  const applySlot = plannedMeals.includes("dinner")
+    ? "dinner"
+    : plannedMeals[0];
 
   return (
     <div className="screen">
       <ScreenHeader title="식단플랜" onSettings={onSettings} />
-      <p className="home-date">우리 가족의 오늘 저녁</p>
+      <p className="home-date">{mealHeadline(plannedMeals)}</p>
       <p className="slogan">
         무엇을 먹을지 고민하지 마세요. 식단부터 장보기, 요리까지 준비해 드립니다.
       </p>
 
-      <div className="card hero-today share-hero" style={{ marginTop: 12 }}>
-        <button
-          type="button"
-          className="hero-title-btn"
-          onClick={() => dinnerId && onOpenMenu(dinnerId, "dinner")}
-        >
-          <div className="eyebrow">오늘 저녁</div>
-          <h1 className="hero-today-title">
-            오늘은 {dinner?.name ?? "메뉴를 골라 주세요"}
-          </h1>
-        </button>
-        <p className="side-line">{sides.join(" · ")}</p>
-        <div className="meta-row">
-          <span className="chip soft">{minutes}분</span>
-          <span className="chip soft">{servings}인 가족</span>
-          <span className={`chip ${prep && prep.missing.length ? "warn" : "soft"}`}>
-            {readyLabel}
-          </span>
-        </div>
-        {dinner && !cookedDinner && (
-          <button
-            className="btn btn-primary btn-block"
-            type="button"
-            style={{ marginTop: 14 }}
-            onClick={() => onCook(dinner, "dinner")}
+      {plannedMeals.map((slot) => {
+        const schoolLunch =
+          slot === "lunch" &&
+          data.child.lunchAtSchool &&
+          ![0, 6].includes(new Date(todayPlan.date + "T12:00:00").getDay());
+        const recipe = schoolLunch ? null : mealRecipe(todayPlan, slot);
+        const cooked = findCook(cookedMeals, todayPlan.date, slot);
+        const usage = recipe ? scaledIngredients(recipe, servings) : [];
+        const prep = recipe ? ingredientReady(usage, stock) : null;
+        const minutes = recipe?.minutes ?? 30;
+        const readyLabel = schoolLunch
+          ? "평일 학교 급식"
+          : cooked
+            ? `오늘 ${SLOT_LABEL[slot]} 조리 완료`
+            : prep && prep.missing.length === 0
+              ? "재료 준비 완료"
+              : prep
+                ? `재료 부족 ${prep.missing.slice(0, 2).join(", ")}`
+                : "메뉴 없음";
+        return (
+          <div
+            key={slot}
+            className="card hero-today share-hero"
+            style={{ marginTop: 12 }}
           >
-            오늘 요리 시작하기
-          </button>
-        )}
-        {cookedDinner && (
-          <div className="row gap-8" style={{ marginTop: 14 }}>
             <button
-              className="btn btn-secondary"
               type="button"
-              style={{ flex: 1 }}
-              onClick={() => onCorrectCook(cookedDinner)}
+              className="hero-title-btn"
+              onClick={() => recipe && onOpenMenu(recipe.id, slot)}
             >
-              사용량 수정
+              <div className="eyebrow">오늘 {SLOT_LABEL[slot]}</div>
+              <h1 className="hero-today-title">
+                오늘은 {schoolLunch ? "학교 급식" : recipe?.name ?? "메뉴를 골라 주세요"}
+              </h1>
             </button>
-            <button
-              className="btn btn-ghost"
-              type="button"
-              style={{ flex: 1 }}
-              onClick={() => onCancelCook(cookedDinner)}
-            >
-              조리 취소
-            </button>
+            <div className="meta-row">
+              <span className="chip soft">{minutes}분</span>
+              <span className="chip soft">{servings}인 가족</span>
+              <span className={`chip ${prep && prep.missing.length ? "warn" : "soft"}`}>
+                {readyLabel}
+              </span>
+            </div>
+            {recipe && !cooked && (
+              <button
+                className="btn btn-primary btn-block"
+                type="button"
+                style={{ marginTop: 14 }}
+                onClick={() => onCook(recipe, slot)}
+              >
+                오늘 요리 시작하기
+              </button>
+            )}
+            {cooked && (
+              <div className="row gap-8" style={{ marginTop: 14 }}>
+                <button
+                  className="btn btn-secondary"
+                  type="button"
+                  style={{ flex: 1 }}
+                  onClick={() => onCorrectCook(cooked)}
+                >
+                  사용량 수정
+                </button>
+                <button
+                  className="btn btn-ghost"
+                  type="button"
+                  style={{ flex: 1 }}
+                  onClick={() => onCancelCook(cooked)}
+                >
+                  조리 취소
+                </button>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        );
+      })}
 
       {recommendation && (
         <div className="card accent recommend-card" style={{ marginTop: 12 }}>
@@ -1079,7 +1203,7 @@ function TodayScreen({
               style={{ flex: 1 }}
               onClick={() => onApplyRecommend(recommendation.recipe.id)}
             >
-              오늘 저녁으로
+              오늘 {SLOT_LABEL[applySlot]}으로
             </button>
           </div>
         </div>
@@ -1115,11 +1239,68 @@ function TodayScreen({
   );
 }
 
+function MealPick({
+  plannedMeals,
+  onChangeMeals,
+}: {
+  plannedMeals: CoreMealSlot[];
+  onChangeMeals: (
+    resolve: CoreMealSlot[] | ((current: CoreMealSlot[]) => CoreMealSlot[]),
+  ) => void;
+}) {
+  const toggle = (slot: CoreMealSlot) => {
+    onChangeMeals((current) => {
+      const on = current.includes(slot);
+      if (on && current.length === 1) return current;
+      return on ? current.filter((s) => s !== slot) : [...current, slot];
+    });
+  };
+  const allOn = plannedMeals.length === 3;
+
+  return (
+    <div className="meal-pick" style={{ marginTop: 12 }}>
+      <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.8rem" }}>
+        끼니를 고르세요. 기본은 저녁이고, 세 끼를 모두 고르면 함께 보여요.
+      </p>
+      <div className="seg seg-3" role="group" aria-label="끼니 선택">
+        {CORE_MEAL_SLOTS.map((slot) => {
+          const on = plannedMeals.includes(slot);
+          return (
+            <button
+              key={slot}
+              type="button"
+              className={on ? "active" : ""}
+              aria-pressed={on}
+              onClick={() => toggle(slot)}
+            >
+              {SLOT_LABEL[slot]}
+              {on ? " ✓" : ""}
+            </button>
+          );
+        })}
+      </div>
+      <button
+        className={`btn btn-block ${allOn ? "btn-secondary" : "btn-ghost"}`}
+        type="button"
+        style={{ marginTop: 8 }}
+        aria-pressed={allOn}
+        onClick={() => {
+          if (!allOn) onChangeMeals([...CORE_MEAL_SLOTS]);
+        }}
+      >
+        {allOn ? "아침·점심·저녁 모두 선택됨" : "아침·점심·저녁 모두 설정"}
+      </button>
+    </div>
+  );
+}
+
 function PlanScreen({
   data,
   selectedDate,
   setSelectedDate,
   selectedPlan,
+  plannedMeals,
+  onChangeMeals,
   onOpenMenu,
   onSwapMeal,
   onRegenerate,
@@ -1130,6 +1311,10 @@ function PlanScreen({
   selectedDate: string;
   setSelectedDate: (d: string) => void;
   selectedPlan: AppData["planDays"][0];
+  plannedMeals: CoreMealSlot[];
+  onChangeMeals: (
+    resolve: CoreMealSlot[] | ((current: CoreMealSlot[]) => CoreMealSlot[]),
+  ) => void;
   onOpenMenu: (id: string, slot: MealSlot) => void;
   onSwapMeal: (id: string, slot: MealSlot) => void;
   onRegenerate: () => void;
@@ -1141,10 +1326,9 @@ function PlanScreen({
     const d = new Date(anchor + "T12:00:00");
     return `${d.getFullYear()}년 ${d.getMonth() + 1}월`;
   })();
-  const dinnerId = selectedPlan.meals.dinner;
-  const dinner = dinnerId ? recipeById[dinnerId] : null;
   const detailDate = new Date(selectedPlan.date + "T12:00:00");
-  const detailLine = `${SCHOOL_LEVEL_LABEL[data.child.schoolLevel]}학생 · ${detailDate.getMonth() + 1}월 ${detailDate.getDate()}일 저녁`;
+  const mealNames = plannedMeals.map((slot) => SLOT_LABEL[slot]).join("·");
+  const detailLine = `${SCHOOL_LEVEL_LABEL[data.child.schoolLevel]}학생 · ${detailDate.getMonth() + 1}월 ${detailDate.getDate()}일 ${mealNames}`;
 
   return (
     <div className="screen">
@@ -1174,6 +1358,8 @@ function PlanScreen({
         ))}
       </div>
 
+      <MealPick plannedMeals={plannedMeals} onChangeMeals={onChangeMeals} />
+
       <button
         className="btn btn-primary btn-block"
         type="button"
@@ -1186,9 +1372,21 @@ function PlanScreen({
       <div className="month-grid" style={{ marginTop: 14 }}>
         {data.planDays.map((d) => {
           const day = Number(d.date.slice(8, 10));
-          const name = d.meals.dinner
-            ? recipeById[d.meals.dinner]?.name
-            : "";
+          const names = plannedMeals
+            .map((slot) => {
+              if (
+                slot === "lunch" &&
+                data.child.lunchAtSchool &&
+                ![0, 6].includes(new Date(d.date + "T12:00:00").getDay())
+              ) {
+                return plannedMeals.length === 1 ? "급식" : "점급식";
+              }
+              const name = d.meals[slot] ? recipeById[d.meals[slot]!]?.name : "";
+              if (!name) return "";
+              if (plannedMeals.length === 1) return name.slice(0, 5);
+              return `${SLOT_LABEL[slot].slice(0, 1)}${name.slice(0, 2)}`;
+            })
+            .filter(Boolean);
           return (
             <button
               key={d.date}
@@ -1197,7 +1395,7 @@ function PlanScreen({
               onClick={() => setSelectedDate(d.date)}
             >
               <span>{day}</span>
-              <em>{name ? name.slice(0, 5) : "+"}</em>
+              <em>{names.length ? names.join("·") : "+"}</em>
             </button>
           );
         })}
@@ -1207,39 +1405,53 @@ function PlanScreen({
         <p className="muted" style={{ margin: 0 }}>
           {detailLine}
         </p>
-        <h2 className="h2" style={{ marginTop: 6 }}>
-          {dinner?.name ?? "저녁 메뉴 없음"}
-        </h2>
-        {dinner && (
-          <>
-            <div className="row" style={{ gap: 8, marginTop: 10 }}>
-              <button
-                className="btn btn-secondary"
-                type="button"
-                style={{ flex: 1 }}
-                onClick={onPrint}
-              >
-                식단표 출력
-              </button>
-              <button
-                className="btn btn-primary"
-                type="button"
-                style={{ flex: 1 }}
-                onClick={() => onOpenMenu(dinner.id, "dinner")}
-              >
-                레시피 보기
-              </button>
+        {plannedMeals.map((slot) => {
+          const schoolLunch =
+            slot === "lunch" &&
+            data.child.lunchAtSchool &&
+            ![0, 6].includes(new Date(selectedPlan.date + "T12:00:00").getDay());
+          const recipe = schoolLunch ? null : mealRecipe(selectedPlan, slot);
+          return (
+            <div key={slot} className="plan-meal-block">
+              <div className="eyebrow">{SLOT_LABEL[slot]}</div>
+              <h2 className="h2" style={{ marginTop: 4 }}>
+                {schoolLunch
+                  ? "학교 급식"
+                  : recipe?.name ?? `${SLOT_LABEL[slot]} 메뉴 없음`}
+              </h2>
+              {recipe && (
+                <>
+                  <div className="row" style={{ gap: 8, marginTop: 10 }}>
+                    <button
+                      className="btn btn-secondary"
+                      type="button"
+                      style={{ flex: 1 }}
+                      onClick={onPrint}
+                    >
+                      식단표 출력
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      type="button"
+                      style={{ flex: 1 }}
+                      onClick={() => onOpenMenu(recipe.id, slot)}
+                    >
+                      레시피 보기
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-block"
+                    style={{ marginTop: 8 }}
+                    onClick={() => onSwapMeal(recipe.id, slot)}
+                  >
+                    메뉴 변경
+                  </button>
+                </>
+              )}
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-block"
-              style={{ marginTop: 8 }}
-              onClick={() => onSwapMeal(dinner.id, "dinner")}
-            >
-              메뉴 변경
-            </button>
-          </>
-        )}
+          );
+        })}
       </div>
     </div>
   );

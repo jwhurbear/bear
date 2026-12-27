@@ -280,32 +280,39 @@ export function rebuildPlanFromStock(
   inventory: InventoryLot[],
   child: ChildProfile,
   fromDate: string,
+  plannedMeals: readonly string[] = ["dinner"],
 ): PlanDay[] {
+  const wanted = new Set(
+    (["breakfast", "lunch", "dinner"] as const).filter((slot) =>
+      plannedMeals.includes(slot),
+    ),
+  );
+  if (wanted.size === 0) wanted.add("dinner");
   const dinnerPool = rankRecipes(inventory, child, "dinner");
   const breakfastPool = rankRecipes(inventory, child, "breakfast");
-  const snackPool = rankRecipes(inventory, child, "snack");
   const lunchPool = rankRecipes(inventory, child, "lunch");
 
   let di = 0;
   let bi = 0;
-  let si = 0;
   let li = 0;
   const recentDinner: string[] = [];
   const recentBreakfast: string[] = [];
-  const recentSnack: string[] = [];
   const recentLunch: string[] = [];
 
   return current.map((day) => {
     if (day.date < fromDate) return day;
     const locked = day.locked ?? {};
     const usedToday = new Set<string>();
-    for (const [slot, on] of Object.entries(locked)) {
-      if (on && day.meals[slot as MealSlot]) usedToday.add(day.meals[slot as MealSlot]!);
+    for (const slot of ["breakfast", "lunch", "dinner"] as const) {
+      const recipeId = day.meals[slot];
+      if (locked[slot] && recipeId) usedToday.add(recipeId);
     }
 
     const meals: PlanDay["meals"] = { ...day.meals };
 
-    if (!locked.breakfast) {
+    if (!wanted.has("breakfast")) {
+      delete meals.breakfast;
+    } else if (!locked.breakfast) {
       const breakfast = pickDiverse(breakfastPool, bi++, usedToday, recentBreakfast);
       if (breakfast) {
         meals.breakfast = breakfast.id;
@@ -320,25 +327,25 @@ export function rebuildPlanFromStock(
     }
 
     const weekend = [0, 6].includes(new Date(day.date + "T12:00:00").getDay());
-    if (!child.lunchAtSchool || weekend) {
-      if (!locked.lunch) {
-        const lunch = pickDiverse(lunchPool, li++, usedToday, recentLunch);
-        if (lunch) {
-          meals.lunch = lunch.id;
-          usedToday.add(lunch.id);
-          recentLunch.push(lunch.id);
-          if (recentLunch.length > 3) recentLunch.shift();
-        } else {
-          delete meals.lunch;
-        }
+    if (!wanted.has("lunch") || (child.lunchAtSchool && !weekend)) {
+      delete meals.lunch;
+    } else if (!locked.lunch) {
+      const lunch = pickDiverse(lunchPool, li++, usedToday, recentLunch);
+      if (lunch) {
+        meals.lunch = lunch.id;
+        usedToday.add(lunch.id);
+        recentLunch.push(lunch.id);
+        if (recentLunch.length > 3) recentLunch.shift();
       } else {
-        li++;
+        delete meals.lunch;
       }
     } else {
-      delete meals.lunch;
+      li++;
     }
 
-    if (!locked.dinner) {
+    if (!wanted.has("dinner")) {
+      delete meals.dinner;
+    } else if (!locked.dinner) {
       const dinner = pickDiverse(dinnerPool, di++, usedToday, recentDinner);
       if (dinner) {
         meals.dinner = dinner.id;
@@ -352,19 +359,7 @@ export function rebuildPlanFromStock(
       di++;
     }
 
-    if (!locked.snack) {
-      const snack = pickDiverse(snackPool, si++, usedToday, recentSnack);
-      if (snack) {
-        meals.snack = snack.id;
-        usedToday.add(snack.id);
-        recentSnack.push(snack.id);
-        if (recentSnack.length > 3) recentSnack.shift();
-      } else {
-        delete meals.snack;
-      }
-    } else {
-      si++;
-    }
+    delete meals.snack;
 
     return { date: day.date, meals, locked: day.locked };
   });
@@ -375,8 +370,9 @@ export function regenerateDayKeepingLocks(
   day: PlanDay,
   inventory: InventoryLot[],
   child: ChildProfile,
+  plannedMeals: readonly string[] = ["dinner"],
 ): PlanDay {
-  return rebuildPlanFromStock([day], inventory, child, day.date)[0] ?? day;
+  return rebuildPlanFromStock([day], inventory, child, day.date, plannedMeals)[0] ?? day;
 }
 
 export function recipesUsingIngredient(ingredientId: string): Recipe[] {
@@ -440,21 +436,21 @@ export function recommendFromCatalog(
   child: ChildProfile,
   planDays: PlanDay[],
   today: string,
+  preferredSlot: MealSlot = "dinner",
 ): CatalogRecommendation | null {
-  const dinnerRanked = rankRecipes(inventory, child, "dinner");
-  const ranked = dinnerRanked.length > 0 ? dinnerRanked : rankRecipes(inventory, child);
+  const slotRanked = rankRecipes(inventory, child, preferredSlot);
+  const ranked = slotRanked.length > 0 ? slotRanked : rankRecipes(inventory, child);
   if (ranked.length === 0) return null;
 
   const todayPlan = planDays.find((d) => d.date === today);
   const todayIds = new Set(
-    Object.values(todayPlan?.meals ?? {}).filter(Boolean) as string[],
+    Object.values(todayPlan?.meals ?? {}).filter((id): id is string => Boolean(id)),
   );
   const weekIds = plannedRecipeIds(planDays, today);
   const weekCount = new Map<string, number>();
   for (const id of weekIds) weekCount.set(id, (weekCount.get(id) ?? 0) + 1);
-  const todayDinner = todayPlan?.meals.dinner
-    ? recipeById[todayPlan.meals.dinner]
-    : undefined;
+  const todaySlotId = todayPlan?.meals[preferredSlot];
+  const todayDinner = todaySlotId ? recipeById[todaySlotId] : undefined;
 
   const rescored = ranked.map((row) => {
     let score = row.score;
@@ -486,9 +482,17 @@ export function recommendFromCatalog(
       score += stockedMains.length * 7;
       reasons.push(`주재료 ${stockedMains.join(", ")} 보유`);
     }
-    if (row.recipe.slot === "dinner") {
+    if (row.recipe.slot === preferredSlot) {
       score += 12;
-      reasons.push("저녁 카탈로그");
+      reasons.push(
+        preferredSlot === "breakfast"
+          ? "아침 카탈로그"
+          : preferredSlot === "lunch"
+            ? "점심 카탈로그"
+            : preferredSlot === "snack"
+              ? "간식 카탈로그"
+              : "저녁 카탈로그",
+      );
     }
     return { ...row, score, reasons };
   });
