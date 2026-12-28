@@ -1,5 +1,3 @@
-import { SEED_REVISION } from "./seed.js";
-
 const LEGACY_KEY = "time-scheduler-v1";
 
 async function readResponse(response) {
@@ -31,7 +29,7 @@ export async function savePlan(store) {
     },
     body: JSON.stringify({
       version: 1,
-      seedRevision: store.seedRevision || SEED_REVISION,
+      seedRevision: store.seedRevision,
       blocks: store.blocks,
       events: store.events,
     }),

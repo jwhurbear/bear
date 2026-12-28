@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { uid } from "../src/seed.js";
+import { uid } from "../src/types.js";
 import { sql } from "./db.mjs";
 import { loadPlan, MAX_BLOCKS, MAX_EVENTS, replacePlan, stageOf } from "./plan.mjs";
-import { blockKey, isSeedBlock, isUntouchedOldSeed, migrateStore } from "./seed-migration.mjs";
+import { EMPTY_START_REVISION } from "./seed.mjs";
+import { blockKey, isSeedBlock, isUntouchedSeed, migrateStore } from "./seed-migration.mjs";
 
 function hashOf(legacy) {
   return createHash("sha256").update(JSON.stringify([legacy.blocks, legacy.events])).digest("hex");
@@ -13,14 +14,18 @@ function eventKey(item) {
 }
 
 /**
- * What the viewer entered in the old plan that the current plan lacks. Unedited starting blocks are
- * left out: if the current plan lacks one, the viewer deleted it.
+ * What the old plan has that the current plan lacks. If the current plan began as the starting plan,
+ * a starting block it lacks was deleted, so those are left out. A plan that began empty never had them.
  */
-function findMissing(current, legacy) {
-  const blocks = new Set(current.blocks.map(blockKey));
-  const events = new Set(current.events.map(eventKey));
+function findMissing({ store }, legacy) {
+  const blocks = new Set(store.blocks.map(blockKey));
+  const events = new Set(store.events.map(eventKey));
+  const candidates =
+    store.seedRevision < EMPTY_START_REVISION
+      ? legacy.blocks.filter((item) => !isSeedBlock(item))
+      : migrateStore(legacy).blocks;
   return {
-    blocks: legacy.blocks.filter((item) => !isSeedBlock(item) && !blocks.has(blockKey(item))),
+    blocks: candidates.filter((item) => !blocks.has(blockKey(item))),
     events: legacy.events.filter((item) => !events.has(eventKey(item))),
   };
 }
@@ -45,17 +50,19 @@ async function recordAnswer(identity, hash, answer) {
 }
 
 /**
- * Imports the old plan for a viewer with no saved plan. Asks first when they have one, or when
- * another viewer already met the same data, since on a shared browser it may not be theirs.
+ * Imports the old plan for a viewer who has none, or whose saved plan is a starting plan they never
+ * edited. Asks first when they have a plan of their own, or when another viewer already met the same
+ * data, since on a shared browser it may not be theirs.
  */
 export async function reviewLegacy(identity, legacy) {
-  if (isUntouchedOldSeed(legacy)) return { status: "none" };
+  if (legacy.blocks.length + legacy.events.length === 0) return { status: "none" };
   const hash = hashOf(legacy);
   const { mine, others } = await answersFor(identity, hash);
   if (mine && mine !== "offered") return { status: "none" };
 
   let plan = await loadPlan(identity);
-  if (!plan.saved && !others && !mine) {
+  const replaceable = !plan.saved || (plan.untouched && !isUntouchedSeed(legacy));
+  if (replaceable && !others && !mine) {
     const store = migrateStore(legacy);
     if (await replacePlan(identity, plan.row, store)) {
       await recordAnswer(identity, hash, "imported");
@@ -64,8 +71,12 @@ export async function reviewLegacy(identity, legacy) {
     plan = await loadPlan(identity);
   }
 
-  const missing = findMissing(plan.store, legacy);
-  if (missing.blocks.length + missing.events.length === 0) return { status: "none" };
+  const missing = findMissing(plan, legacy);
+  if (missing.blocks.length + missing.events.length === 0) {
+    // Recorded so that the next viewer on this browser is not handed this viewer's data.
+    await recordAnswer(identity, hash, "covered");
+    return { status: "none" };
+  }
   await recordAnswer(identity, hash, "offered");
   return { status: "offer", blocks: missing.blocks.length, events: missing.events.length, seenByOthers: others };
 }
@@ -77,8 +88,9 @@ export async function answerLegacy(identity, legacy, action) {
     return { status: "declined" };
   }
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const { row, store } = await loadPlan(identity);
-    const missing = findMissing(store, legacy);
+    const plan = await loadPlan(identity);
+    const { row, store } = plan;
+    const missing = findMissing(plan, legacy);
     const ids = new Set([...store.blocks, ...store.events].map((item) => item.id));
     const withFreeId = (prefix) => (item) => (ids.has(item.id) ? { ...item, id: uid(prefix) } : item);
     const merged = {

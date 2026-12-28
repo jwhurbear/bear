@@ -1,25 +1,15 @@
-export const TYPES = [
+import { uid } from "../src/types.js";
+
+// One family's earlier starting plan. It exists only to correct and import plans saved from it, so
+// keep this file out of browser code: new viewers must not receive any of it.
+
+/** Types only plans based on it use. The browser gets one only when the viewer's own plan needs it. */
+export const PLAN_TYPES = [
   { id: "prep", label: "준비", color: "#6b7280", bg: "#eef0f3" },
-  { id: "academy", label: "학원", color: "#9a4d3a", bg: "#f6e4dc" },
   { id: "writing", label: "라이팅", color: "#8a5a2b", bg: "#f3e6d4" },
   { id: "meeting", label: "미탐", color: "#2f5f9a", bg: "#dce8f7" },
-  { id: "class", label: "수업", color: "#3f6b4a", bg: "#dceadf" },
-  { id: "event", label: "일정", color: "#7a3e8a", bg: "#f0e2f5" },
-  { id: "other", label: "기타", color: "#4b5563", bg: "#e8eaee" },
+  { id: "coffee", label: "커피", color: "#6b4f3a", bg: "#efe6dc" },
 ];
-
-// No longer offered for new items, but saved blocks of these types must keep rendering.
-export const LEGACY_TYPES = [{ id: "coffee", label: "커피", color: "#6b4f3a", bg: "#efe6dc" }];
-
-export function typeInfo(id) {
-  return [...TYPES, ...LEGACY_TYPES].find((t) => t.id === id) || TYPES[TYPES.length - 1];
-}
-
-let seq = 0;
-export function uid(prefix) {
-  seq += 1;
-  return `${prefix}-${Date.now().toString(36)}-${seq}`;
-}
 
 function block(weekday, start, end, title, type, notes = "", extra = {}) {
   return { id: uid("blk"), weekday, start, end, title, type, notes, ...extra };
@@ -67,11 +57,5 @@ export function seedBlocks() {
 
 export const SEED_REVISION = 3;
 
-export function emptyStore() {
-  return {
-    version: 1,
-    seedRevision: SEED_REVISION,
-    blocks: seedBlocks(),
-    events: [],
-  };
-}
+/** Marks a plan that began empty, so it never held the starting blocks and cannot have deleted them. */
+export const EMPTY_START_REVISION = 4;

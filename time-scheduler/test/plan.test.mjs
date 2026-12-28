@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { after, test } from "node:test";
-import { emptyStore } from "../src/seed.js";
 // Loaded before CURSOR_APP_ID is set below, so the database module uses its local in-memory database.
 import { sql } from "../server/db.mjs";
 import { handleApi } from "../server/handler.mjs";
-import { isUntouchedOldSeed, migrateStore } from "../server/seed-migration.mjs";
+import { PLAN_TYPES, seedBlocks } from "../server/seed.mjs";
+import { isUntouchedSeed, migrateStore } from "../server/seed-migration.mjs";
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const issuerServer = createServer((_req, res) => {
@@ -54,11 +55,13 @@ const REVIEW_NOTE =
   "사진: 리뷰 5:05 ~ ?. 끝나는 시각은 읽을 수 없습니다. 그린 학원 칸이 5:05 아래로 이어져 그 칸의 아래쪽까지 두었습니다.";
 const KIMS_NOTE = "사진: 수업 = 3:05 ~ 5:05. 학원 이름 첫 글자는 킴/김으로 읽힐 수 있습니다.";
 
-/** The starting plan exactly as commit 2a917a6 wrote it to localStorage. */
+let browser = 0;
+/** The starting plan as commit 2a917a6 wrote it to localStorage; ids differ per browser, as they did there. */
 function oldPlan() {
+  browser += 1;
   let n = 0;
   const b = (weekday, start, end, title, type, notes = "", extra = {}) => ({
-    id: `blk-old-${(n += 1)}`, weekday, start, end, title, type, notes, ...extra,
+    id: `blk-old${browser}-${(n += 1)}`, weekday, start, end, title, type, notes, ...extra,
   });
   return {
     version: 1,
@@ -96,16 +99,30 @@ const find = (plan, title, weekday) => plan.blocks.filter((i) => i.title === tit
 const rowCount = async (sub) =>
   Number((await sql("select count(*) as n from viewer_plans where viewer_sub = $1", [sub]))[0].n);
 
-test("a fresh viewer gets the corrected seed, and opening the app saves nothing", async () => {
+const saveRow = (sub, revision, plan) =>
+  sql(
+    "insert into viewer_plans (viewer_sub, stage, seed_revision, blocks, events) values ($1, 'production', $2, $3::jsonb, $4::jsonb)",
+    [sub, revision, JSON.stringify(plan.blocks), JSON.stringify(plan.events)],
+  );
+
+test("a new viewer starts empty and stays empty after a refresh", async () => {
   const v = viewer();
-  const plan = await v.plan();
-  assert.deepEqual(shape(plan.blocks), shape(emptyStore().blocks));
-  assert.equal(find(plan, "준비", 0).length, 1);
-  assert.equal(find(plan, "줄넘기", 4).length, 1);
-  assert.deepEqual(shape(plan.blocks.filter((i) => i.weekday === 5)), ["5 08:35-13:00 기파랑"]);
-  assert.equal(find(plan, "리뷰", 1)[0].endUnknown, true);
-  assert.ok(!plan.blocks.some((i) => i.type === "coffee" || i.title === "커피타임"));
+  for (let visit = 0; visit < 2; visit += 1) {
+    const { body } = await v.call("GET");
+    assert.deepEqual([body.store.blocks, body.store.events, body.types], [[], [], []]);
+  }
   assert.equal(await rowCount(v.sub), 0);
+});
+
+test("browser code holds none of the earlier starting plan", async () => {
+  const dir = new URL("../src/", import.meta.url);
+  const files = await Promise.all((await readdir(dir)).map((name) => readFile(new URL(name, dir), "utf8")));
+  const code = files.join("\n") + (await readFile(new URL("../index.html", import.meta.url), "utf8"));
+  const titles = new Set([...seedBlocks(), ...oldPlan().blocks].map((item) => item.title));
+  titles.delete("수업"); // also the plain name of a type every viewer can pick
+  for (const text of [...titles, ...PLAN_TYPES.map((type) => type.label), "server/"]) {
+    assert.ok(!code.includes(text), `src/ contains ${text}`);
+  }
 });
 
 test("the old plan is imported once and its edits survive", async () => {
@@ -126,29 +143,55 @@ test("the old plan is imported once and its edits survive", async () => {
   assert.equal((await v.plan()).events.length, 0);
 });
 
-test("a starting plan saved by the previous version's first open does not block the import", async () => {
+test("a starting plan auto-saved on first open stays, corrected, for its viewer", async () => {
   const v = viewer();
-  const auto = oldPlan();
-  await sql(
-    "insert into viewer_plans (viewer_sub, stage, seed_revision, blocks, events) values ($1, 'production', 2, $2::jsonb, '[]'::jsonb)",
-    [v.sub, JSON.stringify(auto.blocks)],
-  );
-  assert.deepEqual(shape((await v.plan()).blocks), shape(emptyStore().blocks));
-  assert.equal((await v.legacy("review", usedOldPlan())).status, "imported");
+  await saveRow(v.sub, 2, oldPlan());
+  const { body } = await v.call("GET");
+  assert.deepEqual(shape(body.store.blocks), shape(seedBlocks()));
+  assert.deepEqual(body.types.map((type) => type.id), ["prep", "writing", "meeting"]);
+  assert.equal((await v.legacy("review", oldPlan())).status, "none");
+  assert.deepEqual(shape((await v.plan()).blocks), shape(seedBlocks()));
+
+  assert.equal((await v.legacy("review", usedOldPlan())).status, "imported", "the viewer's own edits still replace it");
   assert.equal((await v.plan()).events.length, 1);
 });
 
-test("an untouched old plan is not imported, so another browser's edits still can be", async () => {
+test("an unedited old browser plan is imported and corrected", async () => {
   const v = viewer();
+  assert.equal((await v.plan()).blocks.length, 0);
+  const old = oldPlan();
+  const result = await v.legacy("review", old);
+  assert.equal(result.status, "imported");
+  assert.deepEqual(result.types.map((type) => type.id), ["prep", "writing", "meeting"]);
+  assert.deepEqual(shape((await v.plan()).blocks), shape(seedBlocks()));
+  assert.equal(await rowCount(v.sub), 1);
+
+  assert.equal((await v.legacy("review", usedOldPlan())).status, "imported", "edits kept in another browser still arrive");
+  assert.equal((await v.plan()).events.length, 1);
+});
+
+test("a viewer who began empty is still offered their whole old plan", async () => {
+  const v = viewer();
+  const plan = await v.plan();
+  const own = { id: "own", weekday: 6, start: "10:00", end: "11:00", title: "산책", notes: "", type: "other" };
+  await v.call("PUT", { ...plan, blocks: [own] });
+  const old = oldPlan();
+  const offer = await v.legacy("review", old);
+  assert.deepEqual([offer.status, offer.blocks], ["offer", seedBlocks().length]);
+  await v.legacy("merge", old);
+  assert.deepEqual(shape((await v.plan()).blocks), shape([own, ...seedBlocks()]));
+});
+
+test("a plan a viewer emptied stays empty", async () => {
+  const v = viewer();
+  await saveRow(v.sub, 3, { blocks: [], events: [] });
   assert.equal((await v.legacy("review", oldPlan())).status, "none");
-  assert.equal(await rowCount(v.sub), 0);
-  assert.equal((await v.legacy("review", usedOldPlan())).status, "imported");
+  assert.equal((await v.plan()).blocks.length, 0);
 });
 
 async function withSavedPlan() {
   const v = viewer();
-  const plan = await v.plan();
-  plan.blocks = plan.blocks.filter((i) => i.title !== "라이팅");
+  const plan = { seedRevision: 3, blocks: seedBlocks().filter((i) => i.title !== "라이팅"), events: [] };
   plan.events.push({ id: "evt-old-1", date: "2027-01-02", start: "09:00", end: "10:00", title: "서버 일정", notes: "", type: "event" });
   await v.call("PUT", plan);
   return { v, before: await v.plan() };
@@ -198,6 +241,23 @@ test("a second viewer on the same browser is asked, never auto-imported", async 
   assert.equal((await second.plan()).events.length, 0);
 });
 
+test("a second viewer gets nothing from an unedited old plan its owner already met", async () => {
+  for (const saved of [false, true]) {
+    const first = viewer();
+    const second = viewer();
+    const old = oldPlan();
+    if (saved) await saveRow(first.sub, 2, oldPlan());
+    await first.legacy("review", old);
+    assert.equal((await first.plan()).blocks.length, seedBlocks().length);
+    const offer = await second.legacy("review", old);
+    assert.deepEqual([offer.status, offer.seenByOthers, offer.store], ["offer", true, undefined]);
+    await second.legacy("decline", old);
+    assert.equal((await second.legacy("review", old)).status, "none");
+    assert.equal((await second.plan()).blocks.length, 0);
+    assert.equal(await rowCount(second.sub), 0);
+  }
+});
+
 test("viewers do not see or change each other's plan", async () => {
   const a = viewer();
   const b = viewer();
@@ -220,8 +280,8 @@ test("imported data is validated like any other save", async () => {
 });
 
 test("only blocks identical to the old seed are corrected", () => {
-  assert.ok(isUntouchedOldSeed(oldPlan()));
-  assert.deepEqual(shape(migrateStore(oldPlan()).blocks), shape(emptyStore().blocks));
+  assert.ok(isUntouchedSeed(oldPlan()));
+  assert.deepEqual(shape(migrateStore(oldPlan()).blocks), shape(seedBlocks()));
 
   const edited = oldPlan();
   const coffee = edited.blocks.find((i) => i.type === "coffee");

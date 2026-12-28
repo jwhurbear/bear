@@ -1,6 +1,6 @@
 import { requireIdentity } from "../cursor/identity.js";
 import { answerLegacy, reviewLegacy } from "./legacy-import.mjs";
-import { loadPlan, parseStore, savePlan, viewerFromIdentity } from "./plan.mjs";
+import { loadPlan, parseStore, planTypes, savePlan, viewerFromIdentity } from "./plan.mjs";
 
 const PRIVATE = {
   "content-type": "application/json; charset=utf-8",
@@ -30,15 +30,19 @@ async function readJson(request) {
   return JSON.parse(text);
 }
 
+function withTypes(result) {
+  return result.store ? { ...result, types: planTypes(result.store) } : result;
+}
+
 /** Offers a plan the browser kept before plans moved to the server. */
 async function handleLegacy(identity, body) {
   // The browser-only version wrote no revision at first, which means revision 1.
   const legacy = parseStore(body?.plan && { ...body.plan, seedRevision: body.plan.seedRevision || 1 });
   if (!legacy) return json(400, { error: "이전 일정의 형식이 올바르지 않습니다." });
-  if (body.action === "review") return json(200, await reviewLegacy(identity, legacy));
+  if (body.action === "review") return json(200, withTypes(await reviewLegacy(identity, legacy)));
   if (body.action === "merge" || body.action === "decline") {
     const result = await answerLegacy(identity, legacy, body.action);
-    return result.error ? json(409, result) : json(200, result);
+    return result.error ? json(409, result) : json(200, withTypes(result));
   }
   return json(400, { error: "요청을 읽을 수 없습니다." });
 }
@@ -59,7 +63,7 @@ export async function handleApi(request) {
   try {
     if (request.method === "GET") {
       const { store } = await loadPlan(identity);
-      return json(200, { viewer: viewerFromIdentity(identity), store });
+      return json(200, withTypes({ viewer: viewerFromIdentity(identity), store }));
     }
 
     if (request.method === "PUT" || request.method === "POST") {

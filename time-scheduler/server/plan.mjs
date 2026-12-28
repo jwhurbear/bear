@@ -1,8 +1,9 @@
-import { emptyStore, LEGACY_TYPES, SEED_REVISION, TYPES } from "../src/seed.js";
+import { TYPES } from "../src/types.js";
 import { sql } from "./db.mjs";
-import { isUntouchedOldSeed, migrateStore } from "./seed-migration.mjs";
+import { EMPTY_START_REVISION, PLAN_TYPES } from "./seed.mjs";
+import { isUntouchedSeed, migrateStore } from "./seed-migration.mjs";
 
-const TYPE_IDS = new Set([...TYPES, ...LEGACY_TYPES].map((item) => item.id));
+const TYPE_IDS = new Set([...TYPES, ...PLAN_TYPES].map((item) => item.id));
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 // The browser-only version had no limits, so these leave room for a plan imported from it.
@@ -87,7 +88,7 @@ export function parseStore(body) {
   }
   return {
     version: 1,
-    seedRevision: Number.isInteger(body.seedRevision) ? body.seedRevision : SEED_REVISION,
+    seedRevision: Number.isInteger(body.seedRevision) ? body.seedRevision : EMPTY_START_REVISION,
     blocks,
     events,
   };
@@ -118,10 +119,15 @@ export function viewerFromIdentity(identity) {
   };
 }
 
+/** The types this plan uses beyond the ones every browser knows. */
+export function planTypes(store) {
+  const used = new Set([...store.blocks, ...store.events].map((item) => item.type));
+  return PLAN_TYPES.filter((type) => used.has(type.id));
+}
+
 /**
- * The viewer's plan. The starting plan is returned with saved: false and never written, so opening
- * the app does not stand in the way of an import. An earlier version did write it on first open;
- * such a row holds nothing the viewer entered, so it reads as not saved too.
+ * The viewer's plan, or an empty one with saved: false. The empty plan is not written, so opening
+ * the app does not stand in the way of an import. untouched: the saved plan is an unedited starting plan.
  */
 export async function loadPlan(identity) {
   const rows = await sql(
@@ -129,9 +135,12 @@ export async function loadPlan(identity) {
     [identity.sub, stageOf(identity)],
   );
   const row = rows[0] ?? null;
-  const plan = row && rowToStore(row);
-  if (!plan || isUntouchedOldSeed(plan)) return { row, saved: false, store: emptyStore() };
-  return { row, saved: true, store: migrateStore(plan) };
+  if (!row) {
+    const store = { version: 1, seedRevision: EMPTY_START_REVISION, blocks: [], events: [] };
+    return { row, saved: false, untouched: false, store };
+  }
+  const plan = rowToStore(row);
+  return { row, saved: true, untouched: isUntouchedSeed(plan), store: migrateStore(plan) };
 }
 
 export async function savePlan(identity, store) {

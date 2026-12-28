@@ -16,14 +16,15 @@ import {
   weekLabel,
   weekdayIndex,
 } from "./dates.js";
-import { LEGACY_TYPES, SEED_REVISION, TYPES, typeInfo, uid } from "./seed.js";
+import { TYPES, uid } from "./types.js";
 import { loadPlan, readLegacyPlan, savePlan, sendLegacyPlan } from "./store.js";
 
 const HOUR_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0];
-const DISPLAY_START = 60; // 01:00, matching the handwritten grid that starts at 1
+const DISPLAY_START = 60; // 01:00, the grid starts at 1
 
 const state = {
-  store: { version: 1, seedRevision: SEED_REVISION, blocks: [], events: [] },
+  store: { blocks: [], events: [] },
+  planTypes: [],
   viewer: null,
   view: "plan",
   cursor: new Date(),
@@ -37,6 +38,21 @@ const state = {
 const app = document.querySelector("#app");
 
 let saveQueue = Promise.resolve();
+
+function allTypes() {
+  return [...state.planTypes, ...TYPES];
+}
+
+function typeInfo(id) {
+  return allTypes().find((t) => t.id === id) || TYPES[TYPES.length - 1];
+}
+
+function setPlan({ store, types }) {
+  state.store = store;
+  // Keep types already shown, so one stays selectable after its last block is deleted.
+  const known = new Set(types.map((t) => t.id));
+  state.planTypes = [...types, ...state.planTypes.filter((t) => !known.has(t.id))];
+}
 
 function persist() {
   const snapshot = {
@@ -63,7 +79,7 @@ async function reviewLegacy() {
   try {
     await saveQueue;
     const result = await sendLegacyPlan("review", plan);
-    if (result.status === "imported") state.store = result.store;
+    if (result.status === "imported") setPlan(result);
     state.legacy = result.status === "none" ? null : { ...result, plan };
   } catch {
     state.legacy = { status: "failed" };
@@ -81,7 +97,7 @@ async function answerLegacy(action) {
     if (state.error) await persist();
     if (state.error) throw new Error(state.error);
     const result = await sendLegacyPlan(action, legacy.plan);
-    if (result.store) state.store = result.store;
+    if (result.store) setPlan(result);
     state.legacy = result.status === "merged" ? { ...legacy, status: "merged" } : null;
   } catch (error) {
     legacy.error = error.message || "이전 일정을 처리하지 못했습니다.";
@@ -557,10 +573,7 @@ function renderWeekAgenda() {
 function renderLegend() {
   const legend = document.createElement("div");
   legend.className = "legend";
-  const legacyInUse = LEGACY_TYPES.filter((t) =>
-    [...state.store.blocks, ...state.store.events].some((item) => item.type === t.id),
-  );
-  [...TYPES, ...legacyInUse].forEach((t) => {
+  allTypes().forEach((t) => {
     const item = document.createElement("span");
     item.className = "legend-item";
     const swatch = document.createElement("i");
@@ -597,9 +610,8 @@ function renderEditor() {
   ], editor.kind);
   dialog.append(kindField);
 
-  dialog.append(fieldText("제목", "title", editor.title, "예: 준비"));
-  const types = [...TYPES, ...LEGACY_TYPES.filter((t) => t.id === editor.type)];
-  dialog.append(fieldSelect("종류", "type", types.map((t) => [t.id, t.label]), editor.type));
+  dialog.append(fieldText("제목", "title", editor.title, "예: 운동"));
+  dialog.append(fieldSelect("종류", "type", allTypes().map((t) => [t.id, t.label]), editor.type));
 
   const weekdayField = fieldSelect(
     "요일",
@@ -623,7 +635,7 @@ function renderEditor() {
   if (editor.endUnknown) {
     const unknown = document.createElement("p");
     unknown.className = "hint";
-    unknown.textContent = "끝나는 시각은 사진에 ? 로만 적혀 있어 읽을 수 없습니다. 아래 종료 시각은 그린 칸의 아래쪽입니다.";
+    unknown.textContent = "끝나는 시각이 정해지지 않은 블록입니다. 아래 종료 시각은 표에 그리는 위치입니다.";
     dialog.append(unknown);
   }
 
@@ -802,6 +814,25 @@ function renderLegacyNotice() {
   return box;
 }
 
+function renderEmptyStart() {
+  if (state.store.blocks.length + state.store.events.length > 0) return null;
+  const box = document.createElement("section");
+  box.className = "empty-start";
+  box.id = "empty-start";
+  const title = document.createElement("h2");
+  title.textContent = "아직 비어 있는 계획입니다";
+  const text = document.createElement("p");
+  text.textContent = "매주 반복되는 시간을 하나 추가해 보세요. 아래 표에서 빈 칸을 눌러도 됩니다.";
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "btn primary";
+  add.id = "btn-first-block";
+  add.textContent = "첫 블록 추가";
+  add.addEventListener("click", () => openEditor({ kind: "block" }));
+  box.append(title, text, add);
+  return box;
+}
+
 function renderStatus(message) {
   app.replaceChildren();
   const shell = document.createElement("div");
@@ -924,6 +955,8 @@ function render() {
   }
   const notice = renderLegacyNotice();
   if (notice) shell.append(notice);
+  const emptyStart = renderEmptyStart();
+  if (emptyStart) shell.append(emptyStart);
   shell.append(renderLegend());
 
   const main = document.createElement("main");
@@ -958,7 +991,7 @@ async function boot() {
   render();
   try {
     const payload = await loadPlan();
-    state.store = payload.store;
+    setPlan(payload);
     state.viewer = payload.viewer;
     await reviewLegacy();
     state.status = "ready";
