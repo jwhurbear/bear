@@ -1,4 +1,5 @@
-import { SEED_REVISION, morningBlocks, reviewBlock, saturdayBlock, seedBlocks, uid } from "../src/seed.js";
+import { uid } from "../src/types.js";
+import { SEED_REVISION, morningBlocks, reviewBlock, saturdayBlock, seedBlocks } from "./seed.mjs";
 
 const REVIEW_NOTE_2 =
   "사진: 리뷰 5:05 ~ ?. 끝나는 시각은 읽을 수 없습니다. 그린 학원 칸이 5:05 아래로 이어져 그 칸의 아래쪽까지 두었습니다.";
@@ -47,16 +48,16 @@ const REVIEW_KEYS = keys([...REVIEW_1, ...REVIEW_2]);
 const MITAM_KEYS = keys(MITAM_1);
 const COFFEE_KEY = blockKey(COFFEE);
 const CLASS_KEY = blockKey(SATURDAY_CLASS);
-const OLD_SEED_KEYS = OLD_SEEDS.map((items) => items.map(blockKey).sort().join("\n"));
+const SEED_KEYS = [...OLD_SEEDS, seedBlocks()].map((items) => items.map(blockKey).sort().join("\n"));
 const SEED_BLOCK_KEYS = keys([...OLD_SEEDS.flat(), ...seedBlocks()]);
 
 export function isSeedBlock(item) {
   return SEED_BLOCK_KEYS.has(blockKey(item));
 }
 
-/** True for a plan that is exactly an earlier starting plan, so it holds nothing a person entered. */
-export function isUntouchedOldSeed(plan) {
-  return plan.events.length === 0 && OLD_SEED_KEYS.includes(plan.blocks.map(blockKey).sort().join("\n"));
+/** True for a plan that is exactly a starting plan, so it holds nothing a person entered. */
+export function isUntouchedSeed(plan) {
+  return plan.events.length === 0 && SEED_KEYS.includes(plan.blocks.map(blockKey).sort().join("\n"));
 }
 
 /**

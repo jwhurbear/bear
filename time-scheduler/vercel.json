@@ -3,7 +3,7 @@
   "functions": {
     "api/*.mjs": {
       "maxDuration": 30,
-      "includeFiles": "{server/**,migrations/**,cursor/**,src/seed.js}"
+      "includeFiles": "{server/**,migrations/**,cursor/**,src/types.js}"
     }
   }
 }

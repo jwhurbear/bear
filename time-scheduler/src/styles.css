@@ -165,6 +165,31 @@ textarea {
   gap: 8px;
 }
 
+.empty-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+  padding: 16px;
+  background: var(--card);
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+}
+
+.empty-start h2 {
+  margin: 0;
+  flex: 1 0 100%;
+  font-size: 18px;
+}
+
+.empty-start p {
+  margin: 0;
+  flex: 1 1 260px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .legend {
   display: flex;
   flex-wrap: wrap;
