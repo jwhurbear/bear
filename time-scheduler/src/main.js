@@ -17,23 +17,64 @@ import {
   weekdayIndex,
 } from "./dates.js";
 import { TYPES, typeInfo, uid } from "./seed.js";
-import { loadStore, saveStore } from "./store.js";
+import { loadPlan, savePlan } from "./store.js";
 
 const HOUR_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0];
 const DISPLAY_START = 60; // 01:00, matching the handwritten grid that starts at 1
 
 const state = {
-  store: loadStore(),
+  store: { version: 1, seedRevision: 2, blocks: [], events: [] },
+  viewer: null,
   view: "plan",
   cursor: new Date(),
   mobileDay: weekdayIndex(new Date()),
   editor: null,
+  status: "loading",
+  error: "",
 };
 
 const app = document.querySelector("#app");
 
+let saveQueue = Promise.resolve();
+
 function persist() {
-  saveStore(state.store);
+  const snapshot = {
+    seedRevision: state.store.seedRevision,
+    blocks: state.store.blocks,
+    events: state.store.events,
+  };
+  saveQueue = saveQueue
+    .then(() => savePlan(snapshot))
+    .then((payload) => {
+      state.viewer = payload.viewer;
+      state.error = "";
+    })
+    .catch((error) => {
+      state.error = error.message || "일정을 저장하지 못했습니다.";
+      render();
+    });
+  return saveQueue;
+}
+
+function viewerCaption(viewer) {
+  if (!viewer) return "";
+  if (viewer.preview) {
+    return viewer.name ? `미리보기 사용자 · ${viewer.name}` : "미리보기 사용자";
+  }
+  if (viewer.kind === "key") {
+    return viewer.name ? `호출 키 · ${viewer.name}` : "호출 키";
+  }
+  return viewer.name || "";
+}
+
+function planHint(viewer) {
+  if (viewer?.preview) {
+    return "로컬 미리보기의 가상 사용자입니다. 실제 로그인이 아닙니다. 블록과 일정은 이 미리보기 사용자 계획으로 저장됩니다.";
+  }
+  if (viewer?.kind === "key") {
+    return "이 호출 키의 계획입니다. 블록과 일정은 눌러서 고칠 수 있습니다.";
+  }
+  return "로그인한 사용자의 계획입니다. 블록과 일정은 눌러서 고칠 수 있습니다.";
 }
 
 function mondayOfCursor() {
@@ -96,7 +137,7 @@ function closeEditor() {
   render();
 }
 
-function saveEditor(form) {
+async function saveEditor(form) {
   const editor = state.editor;
   if (!editor) return;
   const title = form.title.value.trim();
@@ -154,13 +195,13 @@ function saveEditor(form) {
     }
   }
 
-  persist();
+  await persist();
   state.editor = null;
   if (kind === "event") state.cursor = parseISODate(date);
   render();
 }
 
-function deleteCurrent() {
+async function deleteCurrent() {
   const editor = state.editor;
   if (!editor?.id) return;
   if (!editor.confirmDelete) {
@@ -173,7 +214,7 @@ function deleteCurrent() {
   } else {
     state.store.events = state.store.events.filter((e) => e.id !== editor.id);
   }
-  persist();
+  await persist();
   state.editor = null;
   render();
 }
@@ -664,7 +705,29 @@ function fieldSelect(label, name, options, value) {
   return wrap;
 }
 
+function renderStatus(message) {
+  app.replaceChildren();
+  const shell = document.createElement("div");
+  shell.className = "shell";
+  const title = document.createElement("h1");
+  title.textContent = "시간계획표";
+  const note = document.createElement("p");
+  note.className = "hint";
+  note.textContent = message;
+  shell.append(title, note);
+  app.append(shell);
+}
+
 function render() {
+  if (state.status === "loading") {
+    renderStatus("계획을 불러오는 중입니다.");
+    return;
+  }
+  if (state.status === "error") {
+    renderStatus(state.error || "계획을 불러오지 못했습니다.");
+    return;
+  }
+
   app.replaceChildren();
   const shell = document.createElement("div");
   shell.className = "shell";
@@ -678,6 +741,14 @@ function render() {
   const title = document.createElement("h1");
   title.textContent = "시간계획표";
   brand.append(kicker, title);
+  const caption = viewerCaption(state.viewer);
+  if (caption) {
+    const who = document.createElement("p");
+    who.className = "viewer";
+    who.id = "viewer-name";
+    who.textContent = caption;
+    brand.append(who);
+  }
 
   const tabs = document.createElement("nav");
   tabs.className = "tabs";
@@ -745,9 +816,15 @@ function render() {
 
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent =
-    "사진 속 주간 계획이 시작값입니다. 블록과 일정은 눌러서 고칠 수 있고, 브라우저에 저장됩니다.";
+  hint.textContent = planHint(state.viewer);
   shell.append(hint);
+  if (state.error) {
+    const err = document.createElement("p");
+    err.className = "error";
+    err.id = "save-error";
+    err.textContent = state.error;
+    shell.append(err);
+  }
   shell.append(renderLegend());
 
   const main = document.createElement("main");
@@ -778,4 +855,19 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && state.editor) closeEditor();
 });
 
-render();
+async function boot() {
+  render();
+  try {
+    const payload = await loadPlan();
+    state.store = payload.store;
+    state.viewer = payload.viewer;
+    state.status = "ready";
+    state.error = "";
+  } catch (error) {
+    state.status = "error";
+    state.error = error.message || "계획을 불러오지 못했습니다.";
+  }
+  render();
+}
+
+boot();
