@@ -67,6 +67,13 @@ textarea {
   font-weight: 400;
 }
 
+.viewer {
+  margin: 6px 0 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+
 .tabs {
   display: flex;
   gap: 6px;
