@@ -16,8 +16,11 @@ import {
   weekLabel,
   weekdayIndex,
 } from "./dates.js";
+import { button, el } from "./dom.js";
+import { renderLink, renderLogin, signOut } from "./login.js";
+import { api, loadPlan, readLegacyPlan, savePlan, sendLegacyPlan } from "./store.js";
+import { attentionCount, createItemPanel, createTogether, describeTime, loadOverview } from "./together.js";
 import { TYPES, uid } from "./types.js";
-import { loadPlan, readLegacyPlan, savePlan, sendLegacyPlan } from "./store.js";
 
 const HOUR_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0];
 const DISPLAY_START = 60; // 01:00, the grid starts at 1
@@ -33,6 +36,11 @@ const state = {
   status: "loading",
   error: "",
   legacy: null,
+  user: null,
+  overview: null,
+  sharedTypes: [],
+  viewing: null,
+  detail: null,
 };
 
 const app = document.querySelector("#app");
@@ -44,7 +52,7 @@ function allTypes() {
 }
 
 function typeInfo(id) {
-  return allTypes().find((t) => t.id === id) || TYPES[TYPES.length - 1];
+  return [...allTypes(), ...state.sharedTypes].find((t) => t.id === id) || TYPES[TYPES.length - 1];
 }
 
 function setPlan({ store, types }) {
@@ -52,6 +60,64 @@ function setPlan({ store, types }) {
   // Keep types already shown, so one stays selectable after its last block is deleted.
   const known = new Set(types.map((t) => t.id));
   state.planTypes = [...types, ...state.planTypes.filter((t) => !known.has(t.id))];
+}
+
+let together = null;
+
+function setOverview(overview) {
+  state.overview = overview;
+  state.sharedTypes = [...overview.types, ...(state.viewing?.types ?? [])];
+  if (state.viewing && !acceptedPlans().some((share) => share.owner.id === state.viewing.owner.id)) state.viewing = null;
+  together?.update();
+  // Panels keep themselves current. Drawing the page again would take the focus from what is being typed.
+  if (state.view === "together") drawTogetherBadge();
+  else if (!state.editor && !state.detail) render();
+}
+
+function acceptedPlans() {
+  return (state.overview?.invites ?? []).filter((share) => share.kind === "plan" && share.status === "yes");
+}
+
+async function openPlan(ownerId) {
+  try {
+    state.viewing = ownerId ? await loadPlan(ownerId) : null;
+    state.sharedTypes = [...state.overview.types, ...(state.viewing?.types ?? [])];
+    state.error = "";
+  } catch (error) {
+    state.error = error.message;
+  }
+  if (state.view === "together") state.view = "plan";
+  render();
+}
+
+/** An item someone else owns: read it, answer the invitation, and comment. */
+function openDetail(item) {
+  const panel = createItemPanel({
+    ownerId: item.owner.id,
+    itemId: item.id,
+    own: false,
+    share: item.share,
+    getOverview: () => state.overview,
+    onOverview: setOverview,
+  });
+  state.detail = { item, panel };
+  render();
+}
+
+function closeDetail() {
+  state.detail = null;
+  refreshOverview();
+  render();
+}
+
+async function refreshOverview() {
+  if (!state.user) return;
+  try {
+    const next = await loadOverview();
+    if (JSON.stringify(next) !== JSON.stringify(state.overview)) setOverview(next);
+  } catch {
+    // The next refresh tries again.
+  }
 }
 
 function persist() {
@@ -114,10 +180,11 @@ function viewerCaption(viewer) {
   if (viewer.kind === "key") {
     return viewer.name ? `호출 키 · ${viewer.name}` : "호출 키";
   }
-  return viewer.name || "";
+  return state.user ? `${viewer.name} · ${state.user.email}` : viewer.name || "";
 }
 
 function planHint(viewer) {
+  if (state.viewing) return `${state.viewing.owner.name}님의 계획표입니다. 일정을 눌러 댓글을 달 수 있고, 고칠 수는 없습니다.`;
   if (viewer?.preview) {
     return "로컬 미리보기의 가상 사용자입니다. 실제 로그인이 아닙니다. 블록과 일정은 이 미리보기 사용자 계획으로 저장됩니다.";
   }
@@ -152,16 +219,39 @@ function hourLabel(hour) {
 function itemsForDay(date) {
   const iso = toISODate(date);
   const weekday = weekdayIndex(date);
-  const blocks = state.store.blocks
+  const { store, owner } = state.viewing ?? state;
+  const other = owner ? { owner } : {};
+  const blocks = store.blocks
     .filter((b) => b.weekday === weekday)
-    .map((b) => ({ ...b, kind: "block", date: iso }));
-  const events = state.store.events
+    .map((b) => ({ ...b, ...other, kind: "block", date: iso }));
+  const events = store.events
     .filter((e) => e.date === iso)
-    .map((e) => ({ ...e, kind: "event", weekday }));
-  return [...blocks, ...events].sort((a, b) => minutesFromTime(a.start) - minutesFromTime(b.start));
+    .map((e) => ({ ...e, ...other, kind: "event", weekday }));
+  const invited = (state.viewing ? [] : (state.overview?.invites ?? []))
+    .filter((share) => share.item && (share.status === "yes" || share.status === "maybe"))
+    .filter(({ item }) => (item.kind === "block" ? item.weekday === weekday : item.date === iso))
+    .map((share) => ({ ...share.item, weekday, date: iso, owner: share.owner, share }));
+  return [...blocks, ...events, ...invited].sort((a, b) => minutesFromTime(a.start) - minutesFromTime(b.start));
+}
+
+function openItem(item) {
+  if (item.owner) openDetail(item);
+  else openEditor(item);
+}
+
+/** A note on an item: whose it is, and new comments. */
+function itemNote(item) {
+  const count = state.overview?.counts[`item:${item.owner?.id ?? state.user?.id}:${item.id}`];
+  return [
+    item.owner && !state.viewing && `${item.owner.name}님`,
+    count?.unread ? `새 댓글 ${count.unread}` : count?.total && `댓글 ${count.total}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function openEditor(partial) {
+  if (state.viewing) return;
   state.editor = {
     mode: partial.id ? "edit" : "create",
     kind: partial.kind || "block",
@@ -183,11 +273,12 @@ function openEditor(partial) {
 }
 
 function closeEditor() {
+  if (state.editor?.panel) refreshOverview();
   state.editor = null;
   render();
 }
 
-async function saveEditor(form) {
+async function saveEditor(form, thenInvite) {
   const editor = state.editor;
   if (!editor) return;
   const title = form.title.value.trim();
@@ -226,7 +317,9 @@ async function saveEditor(form) {
       if (editor.id && editor.kind === "event") {
         state.store.events = state.store.events.filter((e) => e.id !== editor.id);
       }
-      state.store.blocks.push({ id: uid("blk"), ...payload });
+      // The id stays when an event becomes a weekly block, so its invitations and comments stay too.
+      editor.id ||= uid("blk");
+      state.store.blocks.push({ id: editor.id, ...payload });
     }
   } else {
     if (!date) {
@@ -241,13 +334,21 @@ async function saveEditor(form) {
       if (editor.id && editor.kind === "block") {
         state.store.blocks = state.store.blocks.filter((b) => b.id !== editor.id);
       }
-      state.store.events.push({ id: uid("evt"), ...payload });
+      editor.id ||= uid("evt");
+      state.store.events.push({ id: editor.id, ...payload });
     }
   }
 
+  const { id } = editor;
   await persist();
   state.editor = null;
   if (kind === "event") state.cursor = parseISODate(date);
+  if (thenInvite && !state.error) {
+    const saved = [...state.store.blocks, ...state.store.events].find((item) => item.id === id);
+    openEditor({ ...saved, kind });
+    state.editor.panel.focusInvite();
+    return;
+  }
   render();
 }
 
@@ -353,7 +454,7 @@ function renderDayColumn(date, hourPx, compact) {
     const noonShift = displayOffset(item.start) >= 12 * 60 ? 22 : 0;
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = `time-item ${item.kind}`;
+    btn.className = `time-item ${item.kind}${item.share ? " shared" : ""}`;
     btn.dataset.id = item.id;
     btn.dataset.kind = item.kind;
     btn.style.top = `${top + noonShift}px`;
@@ -366,14 +467,15 @@ function renderDayColumn(date, hourPx, compact) {
     const meta = document.createElement("span");
     meta.textContent = formatItemRange(item);
     btn.append(title, meta);
-    if (item.kind === "event") {
+    const note = [item.kind === "event" && "일정", itemNote(item)].filter(Boolean).join(" · ");
+    if (note) {
       const tag = document.createElement("em");
-      tag.textContent = "일정";
+      tag.textContent = note;
       btn.append(tag);
     }
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      openEditor(item);
+      openItem(item);
     });
     layer.append(btn);
   });
@@ -461,7 +563,7 @@ function renderMobileDay() {
   if (!items.length) {
     const empty = document.createElement("p");
     empty.className = "empty";
-    empty.textContent = "이 날은 비어 있습니다. 빈 칸을 눌러 추가하세요.";
+    empty.textContent = state.viewing ? "이 날은 비어 있습니다." : "이 날은 비어 있습니다. 빈 칸을 눌러 추가하세요.";
     list.append(empty);
   } else {
     items.forEach((item) => {
@@ -473,9 +575,9 @@ function renderMobileDay() {
       const t = document.createElement("strong");
       t.textContent = item.title;
       const m = document.createElement("span");
-      m.textContent = `${item.kind === "block" ? "매주" : "일정"} · ${formatItemRange(item)}`;
+      m.textContent = `${[item.kind === "block" ? "매주" : "일정", formatItemRange(item), itemNote(item)].filter(Boolean).join(" · ")}`;
       row.append(t, m);
-      row.addEventListener("click", () => openEditor(item));
+      row.addEventListener("click", () => openItem(item));
       list.append(row);
     });
   }
@@ -559,9 +661,9 @@ function renderWeekAgenda() {
         const t = document.createElement("strong");
         t.textContent = item.title;
         const m = document.createElement("span");
-        m.textContent = `${item.kind === "block" ? "매주 반복" : "이번만"} · ${formatItemRange(item)}${item.notes ? ` · ${item.notes}` : ""}`;
+        m.textContent = `${[item.kind === "block" ? "매주 반복" : "이번만", formatItemRange(item), item.notes, itemNote(item)].filter(Boolean).join(" · ")}`;
         row.append(t, m);
-        row.addEventListener("click", () => openEditor(item));
+        row.addEventListener("click", () => openItem(item));
         section.append(row);
       });
     }
@@ -594,11 +696,9 @@ function renderEditor() {
     if (ev.target === overlay) closeEditor();
   });
 
+  const box = el("div", { className: "dialog", role: "dialog", "aria-modal": "true" });
   const dialog = document.createElement("form");
-  dialog.className = "dialog";
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.innerHTML = "";
+  dialog.className = "dialog-form";
 
   const h = document.createElement("h2");
   h.textContent = editor.mode === "edit" ? "수정하기" : "추가하기";
@@ -677,7 +777,15 @@ function renderEditor() {
   save.className = "btn primary";
   save.id = "btn-save";
   save.textContent = "저장";
-  actions.append(cancel, save);
+  actions.append(cancel);
+  if (state.user && editor.mode === "create") {
+    actions.append(
+      button("저장하고 초대", "ghost", () => {
+        if (dialog.reportValidity()) saveEditor(dialog, true);
+      }, { id: "btn-save-invite" }),
+    );
+  }
+  actions.append(save);
   dialog.append(actions);
 
   const syncKind = () => {
@@ -693,8 +801,48 @@ function renderEditor() {
     saveEditor(dialog);
   });
 
-  overlay.append(dialog);
+  box.append(dialog);
+  if (state.user && editor.mode === "edit") {
+    editor.panel ??= createItemPanel({
+      ownerId: state.user.id,
+      itemId: editor.id,
+      own: true,
+      getOverview: () => state.overview,
+      onOverview: setOverview,
+    });
+    box.append(editor.panel);
+  }
+  overlay.append(box);
   return overlay;
+}
+
+function renderDetail() {
+  if (!state.detail) return null;
+  const { item, panel } = state.detail;
+  const overlay = el("div", { className: "overlay" });
+  overlay.addEventListener("click", (ev) => {
+    if (ev.target === overlay) closeDetail();
+  });
+  overlay.append(
+    el(
+      "div",
+      { className: "dialog", role: "dialog", "aria-modal": "true", id: "item-detail" },
+      el("h2", { textContent: item.title }),
+      el("p", { textContent: describeTime(item) }),
+      el("p", { className: "hint", textContent: `${item.owner.name}님의 일정` }),
+      item.notes && el("p", { className: "notes", textContent: item.notes }),
+      panel,
+      el("div", { className: "dialog-actions" }, button("닫기", "ghost", closeDetail)),
+    ),
+  );
+  return overlay;
+}
+
+function drawTogetherBadge() {
+  const tab = document.querySelector('.tab[data-view="together"]');
+  if (!tab) return;
+  const count = attentionCount(state.overview);
+  tab.replaceChildren("함께", ...(count ? [el("b", { className: "badge", textContent: String(count), "aria-label": `새 소식 ${count}개` })] : []));
 }
 
 function fieldText(label, name, value, placeholder) {
@@ -815,6 +963,7 @@ function renderLegacyNotice() {
 }
 
 function renderEmptyStart() {
+  if (state.viewing || state.view === "together") return null;
   if (state.store.blocks.length + state.store.events.length > 0) return null;
   const box = document.createElement("section");
   box.className = "empty-start";
@@ -875,6 +1024,24 @@ function render() {
     who.className = "viewer";
     who.id = "viewer-name";
     who.textContent = caption;
+    if (state.user) {
+      who.append(
+        " ",
+        el("button", {
+          type: "button",
+          className: "link",
+          id: "btn-sign-out",
+          textContent: "로그아웃",
+          onClick: async () => {
+            await saveQueue;
+            signOut().catch((error) => {
+              state.error = error.message;
+              render();
+            });
+          },
+        }),
+      );
+    }
     brand.append(who);
   }
 
@@ -884,6 +1051,7 @@ function render() {
     ["plan", "주간 계획"],
     ["week", "주간 캘린더"],
     ["month", "월간 캘린더"],
+    ...(state.user ? [["together", "함께"]] : []),
   ].forEach(([id, label]) => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -894,11 +1062,20 @@ function render() {
     btn.addEventListener("click", () => {
       state.view = id;
       render();
+      if (id === "together") refreshOverview();
     });
     tabs.append(btn);
   });
   header.append(brand, tabs);
   shell.append(header);
+
+  if (state.view === "together") {
+    together ??= createTogether({ getOverview: () => state.overview, onOverview: setOverview, openPlan });
+    shell.append(together.root);
+    app.append(shell);
+    drawTogetherBadge();
+    return;
+  }
 
   const toolbar = document.createElement("div");
   toolbar.className = "toolbar";
@@ -939,7 +1116,19 @@ function render() {
       type: state.view === "plan" ? "other" : "event",
     });
   });
-  toolbar.append(prev, today, next, range, add);
+  add.hidden = Boolean(state.viewing);
+  toolbar.append(prev, today, next, range);
+  if (acceptedPlans().length) {
+    const choose = el("select", { id: "plan-owner", className: "plan-owner", "aria-label": "볼 계획표" });
+    choose.append(
+      new Option("내 계획표", ""),
+      ...acceptedPlans().map(({ owner }) => new Option(`${owner.name}님의 계획표`, owner.id)),
+    );
+    choose.value = state.viewing?.owner.id ?? "";
+    choose.addEventListener("change", () => openPlan(choose.value));
+    toolbar.append(choose);
+  }
+  toolbar.append(add);
   shell.append(toolbar);
 
   const hint = document.createElement("p");
@@ -975,24 +1164,35 @@ function render() {
   shell.append(main);
   app.append(shell);
 
-  const editor = renderEditor();
-  if (editor) app.append(editor);
+  if (state.user) drawTogetherBadge();
+
+  const dialog = renderEditor() ?? renderDetail();
+  if (dialog) app.append(dialog);
 }
 
 window.addEventListener("resize", () => {
-  if (!state.editor) render();
+  if (!state.editor && !state.detail && state.view !== "together") render();
 });
 
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && state.editor) closeEditor();
+  if (ev.key !== "Escape") return;
+  if (state.editor) closeEditor();
+  else if (state.detail) closeDetail();
 });
 
-async function boot() {
-  render();
+async function openPlanner(user) {
+  state.user = user;
   try {
-    const payload = await loadPlan();
+    const [payload, overview] = await Promise.all([loadPlan(), user && loadOverview()]);
     setPlan(payload);
     state.viewer = payload.viewer;
+    if (overview) {
+      state.overview = overview;
+      state.sharedTypes = overview.types;
+      setInterval(() => {
+        if (!document.hidden) refreshOverview();
+      }, 30_000);
+    }
     await reviewLegacy();
     state.status = "ready";
     state.error = "";
@@ -1001,6 +1201,21 @@ async function boot() {
     state.error = error.message || "계획을 불러오지 못했습니다.";
   }
   render();
+}
+
+async function boot() {
+  render();
+  let session;
+  try {
+    session = await api("GET", "/api/session");
+  } catch (error) {
+    renderStatus(error.message);
+    return;
+  }
+  if (session.mode === "unavailable") renderStatus("구글 로그인이 아직 설정되지 않았습니다. 앱 주인에게 알려 주세요.");
+  else if (session.mode === "google" && !session.user) renderLogin(app, session);
+  else if (session.link) renderLink(app, session, () => openPlanner(session.user));
+  else openPlanner(session.user);
 }
 
 boot();

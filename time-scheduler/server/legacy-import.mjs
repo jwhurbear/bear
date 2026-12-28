@@ -81,16 +81,12 @@ export async function reviewLegacy(identity, legacy) {
   return { status: "offer", blocks: missing.blocks.length, events: missing.events.length, seenByOthers: others };
 }
 
-export async function answerLegacy(identity, legacy, action) {
-  const hash = hashOf(legacy);
-  if (action === "decline") {
-    await recordAnswer(identity, hash, "declined");
-    return { status: "declined" };
-  }
+/** Adds what the plan lacks from another one, keeping everything it has. */
+export async function addMissing(identity, other) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const plan = await loadPlan(identity);
     const { row, store } = plan;
-    const missing = findMissing(plan, legacy);
+    const missing = findMissing(plan, other);
     const ids = new Set([...store.blocks, ...store.events].map((item) => item.id));
     const withFreeId = (prefix) => (item) => (ids.has(item.id) ? { ...item, id: uid(prefix) } : item);
     const merged = {
@@ -101,10 +97,19 @@ export async function answerLegacy(identity, legacy, action) {
     if (merged.blocks.length > MAX_BLOCKS || merged.events.length > MAX_EVENTS) {
       return { error: "합친 일정이 너무 많아 가져오지 못했습니다." };
     }
-    if (await replacePlan(identity, row, merged)) {
-      await recordAnswer(identity, hash, "merged");
-      return { status: "merged", store: merged };
-    }
+    if (await replacePlan(identity, row, merged)) return { store: merged };
   }
   return { error: "일정이 다른 곳에서 바뀌고 있습니다. 잠시 뒤 다시 시도해 주세요." };
+}
+
+export async function answerLegacy(identity, legacy, action) {
+  const hash = hashOf(legacy);
+  if (action === "decline") {
+    await recordAnswer(identity, hash, "declined");
+    return { status: "declined" };
+  }
+  const result = await addMissing(identity, legacy);
+  if (result.error) return result;
+  await recordAnswer(identity, hash, "merged");
+  return { status: "merged", store: result.store };
 }

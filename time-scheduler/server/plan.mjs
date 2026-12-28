@@ -143,7 +143,9 @@ export async function loadPlan(identity) {
   return { row, saved: true, untouched: isUntouchedSeed(plan), store: migrateStore(plan) };
 }
 
-export async function savePlan(identity, store) {
+export async function savePlan(identity, plan) {
+  // Stored already corrected, so item ids stay the same and invitations keep pointing at them.
+  const store = migrateStore(plan);
   await sql(
     `insert into viewer_plans (viewer_sub, stage, seed_revision, blocks, events, updated_at)
      values ($1, $2, $3, $4::jsonb, $5::jsonb, now())
@@ -154,7 +156,7 @@ export async function savePlan(identity, store) {
        updated_at = now()`,
     [identity.sub, stageOf(identity), store.seedRevision, JSON.stringify(store.blocks), JSON.stringify(store.events)],
   );
-  return migrateStore(store);
+  return store;
 }
 
 /** Writes only if the stored row is still the one that was read; false when another save got there first. */
