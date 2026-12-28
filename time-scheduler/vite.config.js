@@ -27,8 +27,10 @@ function apiPlugin() {
         const response = await handleApi(request);
         res.statusCode = response.status;
         response.headers.forEach((value, key) => {
-          res.setHeader(key, value);
+          if (key !== "set-cookie") res.setHeader(key, value);
         });
+        const cookies = response.headers.getSetCookie();
+        if (cookies.length) res.setHeader("set-cookie", cookies);
         res.end(Buffer.from(await response.arrayBuffer()));
       } catch {
         res.statusCode = 500;
