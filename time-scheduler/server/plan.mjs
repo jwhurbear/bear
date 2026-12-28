@@ -1,13 +1,15 @@
-import { emptyStore, migrateStore, SEED_REVISION, TYPES } from "../src/seed.js";
+import { emptyStore, LEGACY_TYPES, SEED_REVISION, TYPES } from "../src/seed.js";
 import { sql } from "./db.mjs";
+import { isUntouchedOldSeed, migrateStore } from "./seed-migration.mjs";
 
-const TYPE_IDS = new Set(TYPES.map((item) => item.id));
+const TYPE_IDS = new Set([...TYPES, ...LEGACY_TYPES].map((item) => item.id));
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const MAX_BLOCKS = 200;
-const MAX_EVENTS = 400;
-const MAX_TITLE = 120;
-const MAX_NOTES = 2000;
+// The browser-only version had no limits, so these leave room for a plan imported from it.
+export const MAX_BLOCKS = 500;
+export const MAX_EVENTS = 3000;
+const MAX_TITLE = 500;
+const MAX_NOTES = 5000;
 const MAX_ID = 80;
 
 function asText(value, max) {
@@ -94,12 +96,16 @@ export function parseStore(body) {
 function rowToStore(row) {
   const blocks = Array.isArray(row.blocks) ? row.blocks : [];
   const events = Array.isArray(row.events) ? row.events : [];
-  return migrateStore({
+  return {
     version: 1,
     seedRevision: Number(row.seed_revision) || 1,
     blocks: blocks.map(parseBlock).filter(Boolean),
     events: events.map(parseEvent).filter(Boolean),
-  });
+  };
+}
+
+export function stageOf(identity) {
+  return identity.stage === "preview" ? "preview" : "production";
 }
 
 export function viewerFromIdentity(identity) {
@@ -112,40 +118,58 @@ export function viewerFromIdentity(identity) {
   };
 }
 
-export async function loadOrSeedPlan(identity) {
-  const stage = identity.stage === "preview" ? "preview" : "production";
-  const existing = await sql(
+/**
+ * The viewer's plan. The starting plan is returned with saved: false and never written, so opening
+ * the app does not stand in the way of an import. An earlier version did write it on first open;
+ * such a row holds nothing the viewer entered, so it reads as not saved too.
+ */
+export async function loadPlan(identity) {
+  const rows = await sql(
     "select seed_revision, blocks, events from viewer_plans where viewer_sub = $1 and stage = $2",
-    [identity.sub, stage],
+    [identity.sub, stageOf(identity)],
   );
-  if (existing[0]) return rowToStore(existing[0]);
-
-  const seeded = emptyStore();
-  await sql(
-    `insert into viewer_plans (viewer_sub, stage, seed_revision, blocks, events)
-     values ($1, $2, $3, $4::jsonb, $5::jsonb)
-     on conflict (viewer_sub, stage) do nothing`,
-    [identity.sub, stage, seeded.seedRevision, JSON.stringify(seeded.blocks), JSON.stringify(seeded.events)],
-  );
-  const created = await sql(
-    "select seed_revision, blocks, events from viewer_plans where viewer_sub = $1 and stage = $2",
-    [identity.sub, stage],
-  );
-  return created[0] ? rowToStore(created[0]) : seeded;
+  const row = rows[0] ?? null;
+  const plan = row && rowToStore(row);
+  if (!plan || isUntouchedOldSeed(plan)) return { row, saved: false, store: emptyStore() };
+  return { row, saved: true, store: migrateStore(plan) };
 }
 
 export async function savePlan(identity, store) {
-  const stage = identity.stage === "preview" ? "preview" : "production";
-  const saved = await sql(
+  await sql(
     `insert into viewer_plans (viewer_sub, stage, seed_revision, blocks, events, updated_at)
      values ($1, $2, $3, $4::jsonb, $5::jsonb, now())
      on conflict (viewer_sub, stage) do update set
        seed_revision = excluded.seed_revision,
        blocks = excluded.blocks,
        events = excluded.events,
-       updated_at = now()
-     returning seed_revision, blocks, events`,
-    [identity.sub, stage, store.seedRevision, JSON.stringify(store.blocks), JSON.stringify(store.events)],
+       updated_at = now()`,
+    [identity.sub, stageOf(identity), store.seedRevision, JSON.stringify(store.blocks), JSON.stringify(store.events)],
   );
-  return saved[0] ? rowToStore(saved[0]) : store;
+  return migrateStore(store);
+}
+
+/** Writes only if the stored row is still the one that was read; false when another save got there first. */
+export async function replacePlan(identity, row, store) {
+  const params = [
+    identity.sub,
+    stageOf(identity),
+    store.seedRevision,
+    JSON.stringify(store.blocks),
+    JSON.stringify(store.events),
+  ];
+  const written = row
+    ? await sql(
+        `update viewer_plans set seed_revision = $3, blocks = $4::jsonb, events = $5::jsonb, updated_at = now()
+         where viewer_sub = $1 and stage = $2 and blocks = $6::jsonb and events = $7::jsonb
+         returning viewer_sub`,
+        [...params, JSON.stringify(row.blocks), JSON.stringify(row.events)],
+      )
+    : await sql(
+        `insert into viewer_plans (viewer_sub, stage, seed_revision, blocks, events)
+         values ($1, $2, $3, $4::jsonb, $5::jsonb)
+         on conflict (viewer_sub, stage) do nothing
+         returning viewer_sub`,
+        params,
+      );
+  return written.length > 0;
 }

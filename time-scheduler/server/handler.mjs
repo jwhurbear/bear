@@ -1,5 +1,6 @@
 import { requireIdentity } from "../cursor/identity.js";
-import { loadOrSeedPlan, parseStore, savePlan, viewerFromIdentity } from "./plan.mjs";
+import { answerLegacy, reviewLegacy } from "./legacy-import.mjs";
+import { loadPlan, parseStore, savePlan, viewerFromIdentity } from "./plan.mjs";
 
 const PRIVATE = {
   "content-type": "application/json; charset=utf-8",
@@ -20,13 +21,26 @@ function sameOriginWrite(request) {
 
 async function readJson(request) {
   const text = await request.text();
-  if (text.length > 400_000) {
+  if (text.length > 2_000_000) {
     const error = new Error("내용이 너무 큽니다.");
     error.status = 413;
     throw error;
   }
   if (!text) return {};
   return JSON.parse(text);
+}
+
+/** Offers a plan the browser kept before plans moved to the server. */
+async function handleLegacy(identity, body) {
+  // The browser-only version wrote no revision at first, which means revision 1.
+  const legacy = parseStore(body?.plan && { ...body.plan, seedRevision: body.plan.seedRevision || 1 });
+  if (!legacy) return json(400, { error: "이전 일정의 형식이 올바르지 않습니다." });
+  if (body.action === "review") return json(200, await reviewLegacy(identity, legacy));
+  if (body.action === "merge" || body.action === "decline") {
+    const result = await answerLegacy(identity, legacy, body.action);
+    return result.error ? json(409, result) : json(200, result);
+  }
+  return json(400, { error: "요청을 읽을 수 없습니다." });
 }
 
 export async function handleApi(request) {
@@ -44,11 +58,11 @@ export async function handleApi(request) {
 
   try {
     if (request.method === "GET") {
-      const store = await loadOrSeedPlan(identity);
+      const { store } = await loadPlan(identity);
       return json(200, { viewer: viewerFromIdentity(identity), store });
     }
 
-    if (request.method === "PUT") {
+    if (request.method === "PUT" || request.method === "POST") {
       if (!sameOriginWrite(request)) return json(403, { error: "허용되지 않은 요청입니다." });
       let body;
       try {
@@ -56,6 +70,7 @@ export async function handleApi(request) {
       } catch (error) {
         return json(error.status || 400, { error: error.status === 413 ? error.message : "요청을 읽을 수 없습니다." });
       }
+      if (request.method === "POST") return await handleLegacy(identity, body);
       const store = parseStore(body);
       if (!store) return json(400, { error: "일정 형식이 올바르지 않습니다." });
       const saved = await savePlan(identity, store);
