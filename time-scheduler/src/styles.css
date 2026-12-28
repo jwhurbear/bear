@@ -783,6 +783,7 @@ body {
 
 .inviter {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   justify-items: start;
 }
