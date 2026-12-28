@@ -942,3 +942,48 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+.sheet-dialog {
+  width: min(1040px, 100%);
+}
+
+.sheet-preview {
+  display: block;
+  width: 100%;
+  max-height: min(68vh, 720px);
+  height: auto;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+#print-area {
+  display: none;
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
+
+  body > *:not(#print-area) {
+    display: none !important;
+  }
+
+  #print-area {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #print-sheet {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 190mm;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

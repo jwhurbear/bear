@@ -17,6 +17,7 @@ import {
   weekdayIndex,
 } from "./dates.js";
 import { button, el } from "./dom.js";
+import { drawSheet, openSheetDialog, sheetName } from "./sheet.js";
 import { renderLink, renderLogin, signOut } from "./login.js";
 import { api, loadPlan, readLegacyPlan, savePlan, sendLegacyPlan } from "./store.js";
 import { attentionCount, createItemPanel, createTogether, describeTime, loadOverview } from "./together.js";
@@ -367,6 +368,27 @@ async function deleteCurrent() {
   }
   await persist();
   state.editor = null;
+  render();
+}
+
+async function openSheet() {
+  await document.fonts.ready;
+  const monday = mondayOfCursor();
+  const who = state.viewing ? state.viewing.owner.name : state.user?.name;
+  const sheet = drawSheet({
+    title: who ? `${who}님의 주간계획표` : "주간계획표",
+    subtitle: weekLabel(monday),
+    monday,
+    addDays,
+    days: itemsForDay,
+    typeInfo,
+  });
+  state.sheet = { sheet, name: sheetName(monday, addDays, who) };
+  render();
+}
+
+function closeSheet() {
+  state.sheet = null;
   render();
 }
 
@@ -1100,6 +1122,7 @@ function render() {
   const range = document.createElement("h2");
   range.id = "range-label";
   range.textContent = state.view === "month" ? monthLabel(state.cursor) : weekLabel(mondayOfCursor());
+  const sheet = state.view !== "together" && button("인쇄·다운로드", "ghost", openSheet, { id: "btn-sheet" });
   const add = document.createElement("button");
   add.type = "button";
   add.className = "btn primary";
@@ -1118,6 +1141,7 @@ function render() {
   });
   add.hidden = Boolean(state.viewing);
   toolbar.append(prev, today, next, range);
+  if (sheet) toolbar.append(sheet);
   if (acceptedPlans().length) {
     const choose = el("select", { id: "plan-owner", className: "plan-owner", "aria-label": "볼 계획표" });
     choose.append(
@@ -1166,7 +1190,7 @@ function render() {
 
   if (state.user) drawTogetherBadge();
 
-  const dialog = renderEditor() ?? renderDetail();
+  const dialog = renderEditor() ?? renderDetail() ?? (state.sheet && openSheetDialog({ ...state.sheet, onClose: closeSheet }));
   if (dialog) app.append(dialog);
 }
 
@@ -1178,6 +1202,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
   if (state.editor) closeEditor();
   else if (state.detail) closeDetail();
+  else if (state.sheet) closeSheet();
 });
 
 async function openPlanner(user) {
