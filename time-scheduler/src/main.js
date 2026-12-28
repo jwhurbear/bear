@@ -16,14 +16,14 @@ import {
   weekLabel,
   weekdayIndex,
 } from "./dates.js";
-import { TYPES, typeInfo, uid } from "./seed.js";
-import { loadPlan, savePlan } from "./store.js";
+import { LEGACY_TYPES, SEED_REVISION, TYPES, typeInfo, uid } from "./seed.js";
+import { loadPlan, readLegacyPlan, savePlan, sendLegacyPlan } from "./store.js";
 
 const HOUR_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0];
 const DISPLAY_START = 60; // 01:00, matching the handwritten grid that starts at 1
 
 const state = {
-  store: { version: 1, seedRevision: 2, blocks: [], events: [] },
+  store: { version: 1, seedRevision: SEED_REVISION, blocks: [], events: [] },
   viewer: null,
   view: "plan",
   cursor: new Date(),
@@ -31,6 +31,7 @@ const state = {
   editor: null,
   status: "loading",
   error: "",
+  legacy: null,
 };
 
 const app = document.querySelector("#app");
@@ -54,6 +55,39 @@ function persist() {
       render();
     });
   return saveQueue;
+}
+
+async function reviewLegacy() {
+  const plan = readLegacyPlan();
+  if (!plan) return;
+  try {
+    await saveQueue;
+    const result = await sendLegacyPlan("review", plan);
+    if (result.status === "imported") state.store = result.store;
+    state.legacy = result.status === "none" ? null : { ...result, plan };
+  } catch {
+    state.legacy = { status: "failed" };
+  }
+}
+
+async function answerLegacy(action) {
+  const { legacy } = state;
+  legacy.busy = true;
+  legacy.error = "";
+  render();
+  try {
+    await saveQueue;
+    // The merge starts from the server plan, so an edit that failed to save must get there first.
+    if (state.error) await persist();
+    if (state.error) throw new Error(state.error);
+    const result = await sendLegacyPlan(action, legacy.plan);
+    if (result.store) state.store = result.store;
+    state.legacy = result.status === "merged" ? { ...legacy, status: "merged" } : null;
+  } catch (error) {
+    legacy.error = error.message || "이전 일정을 처리하지 못했습니다.";
+  }
+  legacy.busy = false;
+  render();
 }
 
 function viewerCaption(viewer) {
@@ -523,7 +557,10 @@ function renderWeekAgenda() {
 function renderLegend() {
   const legend = document.createElement("div");
   legend.className = "legend";
-  TYPES.forEach((t) => {
+  const legacyInUse = LEGACY_TYPES.filter((t) =>
+    [...state.store.blocks, ...state.store.events].some((item) => item.type === t.id),
+  );
+  [...TYPES, ...legacyInUse].forEach((t) => {
     const item = document.createElement("span");
     item.className = "legend-item";
     const swatch = document.createElement("i");
@@ -560,8 +597,9 @@ function renderEditor() {
   ], editor.kind);
   dialog.append(kindField);
 
-  dialog.append(fieldText("제목", "title", editor.title, "예: 준비하기"));
-  dialog.append(fieldSelect("종류", "type", TYPES.map((t) => [t.id, t.label]), editor.type));
+  dialog.append(fieldText("제목", "title", editor.title, "예: 준비"));
+  const types = [...TYPES, ...LEGACY_TYPES.filter((t) => t.id === editor.type)];
+  dialog.append(fieldSelect("종류", "type", types.map((t) => [t.id, t.label]), editor.type));
 
   const weekdayField = fieldSelect(
     "요일",
@@ -705,6 +743,65 @@ function fieldSelect(label, name, options, value) {
   return wrap;
 }
 
+function countLabel({ blocks, events }) {
+  return [blocks && `시간 블록 ${blocks}개`, events && `일정 ${events}개`].filter(Boolean).join(", ");
+}
+
+function renderLegacyNotice() {
+  const { legacy } = state;
+  if (!legacy) return null;
+  const box = document.createElement("section");
+  box.className = "legacy-notice";
+  box.id = "legacy-notice";
+  box.setAttribute("aria-label", "이전 브라우저 일정");
+  const text = document.createElement("p");
+  const actions = document.createElement("div");
+  actions.className = "legacy-actions";
+  const addButton = (id, label, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = id;
+    btn.className = `btn ${className}`;
+    btn.textContent = label;
+    btn.disabled = Boolean(legacy.busy);
+    btn.addEventListener("click", onClick);
+    actions.append(btn);
+  };
+  const close = () => {
+    state.legacy = null;
+    render();
+  };
+
+  if (legacy.status === "offer") {
+    const owner = legacy.seenByOthers ? " 이 브라우저를 쓴 다른 사람의 일정일 수 있으니, 내 일정일 때만 가져오세요." : "";
+    text.textContent = `이 브라우저에 지금 계획에 없는 이전 일정이 있습니다 (${countLabel(legacy)}). 지금 계획은 그대로 두고 없는 것만 더할까요?${owner}`;
+    addButton("legacy-decline", "가져오지 않기", "ghost", () => answerLegacy("decline"));
+    addButton("legacy-merge", "가져오기", "primary", () => answerLegacy("merge"));
+  } else if (legacy.status === "failed") {
+    text.textContent = "이 브라우저의 이전 일정을 확인하지 못했습니다. 원본은 이 브라우저에 그대로 있습니다.";
+    addButton("legacy-retry", "다시 시도", "ghost", async () => {
+      legacy.busy = true;
+      render();
+      await reviewLegacy();
+      render();
+    });
+  } else {
+    text.textContent =
+      legacy.status === "merged"
+        ? `이전 일정을 더했습니다 (${countLabel(legacy)}).`
+        : "이 브라우저에 있던 이전 일정을 내 계획으로 가져왔습니다.";
+    addButton("legacy-close", "닫기", "ghost", close);
+  }
+  box.append(text, actions);
+  if (legacy.error) {
+    const err = document.createElement("p");
+    err.className = "error";
+    err.textContent = legacy.error;
+    box.append(err);
+  }
+  return box;
+}
+
 function renderStatus(message) {
   app.replaceChildren();
   const shell = document.createElement("div");
@@ -825,6 +922,8 @@ function render() {
     err.textContent = state.error;
     shell.append(err);
   }
+  const notice = renderLegacyNotice();
+  if (notice) shell.append(notice);
   shell.append(renderLegend());
 
   const main = document.createElement("main");
@@ -861,6 +960,7 @@ async function boot() {
     const payload = await loadPlan();
     state.store = payload.store;
     state.viewer = payload.viewer;
+    await reviewLegacy();
     state.status = "ready";
     state.error = "";
   } catch (error) {
